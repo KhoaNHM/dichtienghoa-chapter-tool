@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文 Văn Mạch</title>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Literata:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Literata', serif;
+            background-color: #f4f1ea;
+            color: #2a2823;
+            margin: 0;
+            padding: 0;
+        }
+        .container {
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1rem;
+            background-color: #fbf9f3;
+            border-bottom: 1px solid #e6e1d5;
+        }
+        .header button {
+            background: none;
+            border: none;
+            color: #2a2823;
+            cursor: pointer;
+        }
+        .sidebar {
+            width: 320px;
+            background-color: #fffdf8;
+            border-right: 1px solid #e6e1d5;
+            padding: 1rem;
+            overflow-y: auto;
+        }
+        .sidebar.collapsed {
+            width: 0;
+        }
+        .reader {
+            flex: 1;
+            padding: 1rem;
+            overflow-y: auto;
+        }
+        .chapter-row {
+            display: flex;
+            align-items: center;
+            padding: 0.5rem 0;
+            border-bottom: 1px solid #e6e1d5;
+        }
+        .chapter-row:hover {
+            background-color: #eaf0e8;
+        }
+        .chapter-row input {
+            margin-right: 1rem;
+        }
+        .chapter-row .status-badge {
+            margin-left: auto;
+            padding: 0.25rem 0.5rem;
+            border-radius: 0.25rem;
+        }
+        .chapter-row .status-badge.saved {
+            background-color: #3c6448;
+            color: white;
+        }
+        .chapter-row .status-badge.original {
+            background-color: #b5792a;
+            color: white;
+        }
+        .chapter-row .status-badge.pending {
+            background-color: #8a857a;
+            color: white;
+        }
+        .action-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.5rem 1rem;
+            background-color: #fbf9f3;
+            border-top: 1px solid #e6e1d5;
+        }
+        .action-bar button {
+            background: none;
+            border: none;
+            color: #2a2823;
+            cursor: pointer;
+        }
+        .action-bar button:disabled {
+            opacity: 0.5;
+        }
+        .progress-bar {
+            width: 100%;
+            height: 1rem;
+            background-color: #e6e1d5;
+            border-radius: 0.5rem;
+            overflow: hidden;
+        }
+        .progress-bar .progress {
+            height: 100%;
+            background-color: #3c6448;
+            width: 0;
+        }
+        .errors-box {
+            margin-top: 1rem;
+            padding: 1rem;
+            background-color: #e6e1d5;
+            border-radius: 0.5rem;
+        }
+        .errors-box button {
+            margin-top: 1rem;
+        }
+        .reader-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1rem;
+            background-color: #fbf9f3;
+            border-bottom: 1px solid #e6e1d5;
+        }
+        .reader-header button {
+            background: none;
+            border: none;
+            color: #2a2823;
+            cursor: pointer;
+        }
+        .reader-header button:disabled {
+            opacity: 0.5;
+        }
+        .reader-content {
+            display: flex;
+            flex-direction: column;
+            max-width: 68ch;
+            margin: 0 auto;
+        }
+        .reader-content .tab {
+            display: none;
+        }
+        .reader-content .tab.active {
+            display: block;
+        }
+        .reader-content .tab button {
+            margin-right: 1rem;
+        }
+        .reader-content .tab button:last-child {
+            margin-right: 0;
+        }
+        .reader-content .tab pre {
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        .dialog {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: #fffdf8;
+            border: 1px solid #e6e1d5;
+            padding: 1rem;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+            z-index: 1000;
+        }
+        .dialog.open {
+            display: block;
+        }
+        .dialog button {
+            background: none;
+            border: none;
+            color: #2a2823;
+            cursor: pointer;
+        }
+        .dialog button:disabled {
+            opacity: 0.5;
+        }
+        .toast {
+            display: none;
+            position: fixed;
+            bottom: 1rem;
+            right: 1rem;
+            background-color: #e6e1d5;
+            border-radius: 0.5rem;
+            padding: 0.5rem 1rem;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+            z-index: 1001;
+        }
+        .toast.open {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <span>文 Văn Mạch</span>
+            <span id="activeBookName"></span>
+            <span></span>
+            <button onclick="toggleSidebar()">☰</button>
+            <button onclick="openAddBookDialog()">＋ Thêm truyện</button>
+            <button onclick="openSettingsDialog()">⚙ AI</button>
+            <button onclick="downloadZip()" disabled>📥 ZIP</button>
+            <button onclick="openLogsDialog()">Nhật ký</button>
+            <select id="languageSelect" onchange="changeLanguage()">
+                <option value="vi">Tiếng Việt</option>
+                <option value="en">English</option>
+            </select>
+        </div>
+        <div class="sidebar" id="sidebar">
+            <input type="text" id="searchInput" placeholder="Tìm kiếm...">
+            <button onclick="filterChapters('all')">Tất cả</button>
+            <button onclick="filterChapters('saved')">Đã sửa</button>
+            <button onclick="filterChapters('original')">Chỉ bản gốc</button>
+            <button onclick="filterChapters('pending')">Chưa tải</button>
+            <div>
+                <input type="number" id="rangeFrom" placeholder="từ #">
+                <input type="number" id="rangeTo" placeholder="đến #">
+                <button onclick="rangeSelectChapters()">Chọn khoảng</button>
+            </div>
+            <div id="chapterList"></div>
+            <div id="selectedCount"></div>
+        </div>
+        <div class="reader" id="reader">
+            <div class="reader-header">
+                <span id="chapterTitle"></span>
+                <button onclick="goToPrevChapter()">←</button>
+                <button onclick="goToNextChapter()">→</button>
+                <span id="chapterPosition"></span>
+            </div>
+            <div class="reader-content">
+                <button onclick="showTab('raw')">Bản gốc</button>
+                <button onclick="showTab('edited')">Đã sửa</button>
+                <button onclick="showTab('compare')">So sánh</button>
+                <div id="rawContent" class="tab"></div>
+                <div id="editedContent" class="tab"></div>
+                <div id="compareContent" class="tab"></div>
+            </div>
+        </div>
+    </div>
+    <dialog id="addBookDialog">
+        <form onsubmit="addBook(event)">
+            <label for="bookUrl">URL:</label>
+            <input type="url" id="bookUrl" required>
+            <label for="dailyCheck">Theo dõi mỗi ngày:</label>
+            <input type="checkbox" id="dailyCheck">
+            <button type="submit">Thêm</button>
+        </form>
+    </dialog>
+    <dialog id="settingsDialog">
+        <h2>Truyện đã thêm</h2>
+        <div id="bookShelf"></div>
+        <button onclick="openSettingsDialog()">Đóng</button>
+    </dialog>
+    <dialog id="logsDialog">
+        <pre id="logs"></pre>
+        <button onclick="openLogsDialog()">Đóng</button>
+    </dialog>
+    <div class="toast" id="toast">
+        <span id="toastMessage"></span>
+        <button onclick="closeToast()">Đóng</button>
+    </div>
+    <script>
+        const sidebar = document.getElementById('sidebar');
+        const reader = document.getElementById('reader');
+        const searchInput = document.getElementById('searchInput');
+        const chapterList = document.getElementById('chapterList');
+        const selectedCount = document.getElementById('selectedCount');
+        const chapterTitle = document.getElementById('chapterTitle');
+        const chapterPosition = document.getElementById('chapterPosition');
+        const rawContent = document.getElementById('rawContent');
+        const editedContent = document.getElementById('editedContent');
+        const compareContent = document.getElementById('compareContent');
+        const addBookDialog = document.getElementById('addBookDialog');
+        const settingsDialog = document.getElementById('settingsDialog');
+        const logsDialog = document.getElementById('logsDialog');
+        const toast = document.getElementById('toast');
+        const toastMessage = document.getElementById('toastMessage');
+        const languageSelect = document.getElementById('languageSelect');
+        let books = [];
+        let chapters = [];
+        let selectedChapters = [];
+        let currentChapterIndex = 0;
+        let currentLanguage = 'vi';
+
+        function toggleSidebar() {
+            sidebar.classList.toggle('collapsed');
+        }
+
+        function openAddBookDialog() {
+            addBookDialog.showModal();
+        }
+
+        function openSettingsDialog() {
+            settingsDialog.showModal();
+        }
+
+        function openLogsDialog() {
+            logsDialog.showModal();
+        }
+
+        function closeToast() {
+            toast.classList.remove('open');
+        }
+
+        function changeLanguage() {
+            currentLanguage = languageSelect.value;
+            document.body.setAttribute('lang', currentLanguage);
+        }
+
+        function addBook(event) {
+            event.preventDefault();
+            const bookUrl = addBookDialog.querySelector('#bookUrl').value;
+            const dailyCheck = addBookDialog.querySelector('#dailyCheck').checked;
+            fetch(bookUrl)
+                .then(response => response.json())
+                .then(data => {
+                    const book = {
+                        url: bookUrl,
+                        dailyCheck: dailyCheck,
+                        chapters: data.chapters
+                    };
+                    books.push(book);
+                    fetchChapters();
+                })
+                .catch(error => {
+                    console.error('Error fetching book:', error);
+                    toastMessage.textContent = 'Lỗi khi tải truyện';
+                    toast.classList.add('open');
+                });
+        }
+
+        function fetchChapters() {
+            chapters = [];
+            books.forEach(book => {
+                book.chapters.forEach(chapter => {
+                    chapters.push({
+                        book: book,
+                        chapter: chapter
+                    });
+                });
+            });
+            renderChapters();
+        }
+
+        function renderChapters() {
+            chapterList.innerHTML = '';
+            chapters.forEach((chapter, index) => {
+                const chapterRow = document.createElement('div');
+                chapterRow.classList.add('chapter-row');
+                chapterRow.innerHTML = `
+                    <input type="checkbox" onchange="toggleChapterSelection(${index})">
+                    <span>${chapter.chapter.title}</span>
+                    <span class="status-badge ${chapter.chapter.status}">${chapter.chapter.status}</span>
+                `;
+                chapterList.appendChild(chapterRow);
+            });
+            updateSelectedCount();
+        }
+
+        function toggleChapterSelection(index) {
+            if (selectedChapters.includes(index)) {
+                selectedChapters = selectedChapters.filter(i => i !== index);
+            } else {
+                selectedChapters.push(index);
+            }
+            updateSelectedCount();
+        }
+
+        function updateSelectedCount() {
+            selectedCount.textContent = `Đã chọn ${selectedChapters.length} truyện`;
+        }
+
+        function filterChapters(filter) {
+            selectedChapters = [];
+            updateSelectedCount();
+            chapters.forEach((chapter, index) => {
+                if (filter === 'all' || filter === chapter.chapter.status) {
+                    chapterList.children[index].style.display = 'flex';
+                } else {
+                    chapterList.children[index].style.display = 'none';
+                }
+            });
+        }
+
+        function rangeSelectChapters() {
+            const from = parseInt(rangeFrom.value);
+            const to = parseInt(rangeTo.value);
+            selectedChapters = [];
+            updateSelectedCount();
+            chapters.forEach((chapter, index) => {
+                if (index >= from - 1 && index <= to - 1) {
+                    chapterList.children[index].style.display = 'flex';
+                    selectedChapters.push(index);
+                } else {
+                    chapterList.children[index].style.display = 'none';
+                }
+            });
+        }
+
+        function goToPrevChapter() {
+            if (currentChapterIndex > 0) {
+                currentChapterIndex--;
+                renderChapterContent();
+            }
+        }
+
+        function goToNextChapter() {
+            if (currentChapterIndex < chapters.length - 1) {
+                currentChapterIndex++;
+                renderChapterContent();
+            }
+        }
+
+        function showTab(tab) {
+            const tabs = ['raw', 'edited', 'compare'];
+            tabs.forEach(t => {
+                document.getElementById(t).classList.remove('active');
+            });
+            document.getElementById(tab).classList.add('active');
+            renderChapterContent();
+        }
+
+        function renderChapterContent() {
+            const chapter = chapters[currentChapterIndex].chapter;
+            chapterTitle.textContent = chapter.title;
+            chapterPosition.textContent = `${currentChapterIndex + 1} / ${chapters.length}`;
+            rawContent.innerHTML = `<pre>${chapter.rawContent}</pre>`;
+            editedContent.innerHTML = `<pre>${chapter.editedContent}</pre>`;
+            compareContent.innerHTML = `<pre>${chapter.rawContent}</pre><pre>${chapter.editedContent}</pre>`;
+        }
+
+        function downloadZip() {
+            const zip = new JSZip();
+            selectedChapters.forEach(index => {
+                const chapter = chapters[index].chapter;
+                zip.file(chapter.title + '.txt', chapter.editedContent);
+            });
+            zip.generateAsync({ type: 'blob' })
+                .then(content => {
+                    const url = URL.createObjectURL(content);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'truyen.zip';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                });
+        }
+
+        function fetchLogs() {
+            fetch('/logs')
+                .then(response => response.json())
+                .then(data => {
+                    logs.textContent = data.logs;
+                });
+        }
+
+        setInterval(fetchLogs, 60000);
+
+        fetchChapters();
+    </script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "_help": "replace = thay the cung (tim-thay the, chac chan 100%, ap dung sau khi model dich). hints = goi y cho model (them vao prompt). Chinh sua file nay roi edit lai chuong la co hieu luc, khong can restart.",
+  "replace": {
+    "nhĩ thuận": "thuận tai",
+    "quỷ thời tiết": "thời tiết oi bức",
+    "lư quyền sao": "Lư Quyền An",
+    "lư quyền an": "Lư Quyền An",
+    "lư quyền": "Lư Quyền"
+  },
+  "hints": {
+    "耳顺 / nhĩ thuận": "điển cố chỉ tuổi 60 (Luận Ngữ), dịch thoát là 'tuổi sáu mươi, tai đã thuận'",
+    "Hán Việt thô": "ưu tiên dịch sang tiếng Việt đời thường, rõ nghĩa",
+    "Lư Quyền An": "tên riêng nhân vật (vị Tổng Tuần Giám) — GIỮ NGUYÊN, viết hoa cả 3 chữ, không dịch nghĩa; KHÔNG ghép trợ từ 'sao' vào tên",
+    "con đường (lỗi dịch 路数/路子/门路)": "Khi máy dịch chữ 路 thành 'con đường' nhưng KHÔNG phải lối đi vật lý thì phải dịch thoát theo nghĩa và sửa trật tự: võ học (路数) → 'đường kiếm/lộ kiếm/lộ số/cách ra chiêu' (vd 'xuất kiếm con đường' → 'đường xuất kiếm/lộ kiếm'); làm ăn-quan hệ (门路/路子) → 'mối/nguồn/cách xoay xở' (vd 'dược liệu con đường' → 'nguồn dược liệu'); con đường trừu tượng bị đảo ngữ ('võ đạo con đường') → 'con đường võ đạo'. Chỉ giữ 'con đường' khi đúng là đường đi thật."
+  }
+}
