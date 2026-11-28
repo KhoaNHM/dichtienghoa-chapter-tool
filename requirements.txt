@@ -1,0 +1,16 @@
+# Van Mach - runtime dependencies
+# Cai: pip install -r requirements.txt
+# (Chi khi CRAWL truyen moi can Playwright browser: `playwright install chromium`.
+#  Neu chi deploy TRINH DOC thi bo qua buoc do.)
+
+fastapi
+uvicorn[standard]
+sqlalchemy
+pydantic
+apscheduler
+httpx
+beautifulsoup4
+openai
+curl_cffi
+playwright
+watchfiles

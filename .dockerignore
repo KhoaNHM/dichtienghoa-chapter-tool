@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.git/
+output/
+*.bak-*
+web/index.html.bak-*
+# data/ chua truyen + DB (~400MB). Mac dinh KHONG dong vao image.
+# Neu muon bake du lieu vao image de deploy trinh doc, xoa dong duoi:
+data/
