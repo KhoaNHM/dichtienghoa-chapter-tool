@@ -18,7 +18,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, HttpUrl
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 
 from .browser import VerificationTimeout, session as browser_session
 from .crawler import (canonical, discover, download_image, extract_cover, fetch_chapter,
@@ -90,6 +90,10 @@ class EditRequest(BaseModel):
 
 class WatchRequest(BaseModel):
     enabled: bool = True
+
+
+class BookPatch(BaseModel):
+    title: str
 
 
 def add_task(coro) -> None:
@@ -350,12 +354,96 @@ async def recover_jobs() -> None:
 
 @app.get("/", response_class=HTMLResponse)
 def home():
+    return (ROOT / "web" / "v2" / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/v1", response_class=HTMLResponse)
+def home_v1():
+    # Giao diện cũ, giữ lại để dự phòng.
     return (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
 
 @app.get("/read", response_class=HTMLResponse)
 def reader():
     return (ROOT / "web" / "reader.html").read_text(encoding="utf-8")
+
+
+@app.get("/v2", response_class=HTMLResponse)
+def home_v2():
+    # Bí danh cũ của trang đọc mới (nay là "/").
+    return (ROOT / "web" / "v2" / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page():
+    return (ROOT / "web" / "admin" / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/jobs")
+def list_jobs(limit: int = 30):
+    limit = max(1, min(limit, 200))
+    with SessionLocal() as db:
+        jobs = db.scalars(select(Job).order_by(Job.created_at.desc()).limit(limit)).all()
+        titles = dict(db.execute(select(Book.id, Book.title)).all())
+        return [{**job_payload(j), "book_title": titles.get(j.book_id, ""),
+                 "created_at": j.created_at.isoformat() if j.created_at else None,
+                 "updated_at": j.updated_at.isoformat() if j.updated_at else None} for j in jobs]
+
+
+@app.get("/api/stats")
+def stats():
+    with SessionLocal() as db:
+        count = lambda q: db.scalar(q) or 0
+        return {"books": count(select(func.count()).select_from(Book)),
+                "chapters": count(select(func.count()).select_from(Chapter)),
+                "raw_saved": count(select(func.count()).where(Chapter.raw_status == "saved")),
+                "vi_saved": count(select(func.count()).where(Chapter.edit_status == "saved")),
+                "edit_failed": count(select(func.count()).where(Chapter.edit_status == "failed")),
+                "jobs_running": count(select(func.count()).where(Job.status.in_(["queued", "running"]))),
+                "watching": count(select(func.count()).where(Watch.enabled.is_(True)))}
+
+
+@app.patch("/api/books/{book_id}")
+def rename_book(book_id: str, req: BookPatch):
+    title = req.title.strip()
+    if not title:
+        raise HTTPException(400, "Tên truyện không được trống")
+    with SessionLocal() as db:
+        book = db.get(Book, book_id)
+        if not book:
+            raise HTTPException(404, "Không tìm thấy truyện")
+        book.title = title[:500]
+        db.commit()
+        return {"id": book_id, "title": book.title}
+
+
+@app.delete("/api/books/{book_id}")
+def delete_book(book_id: str):
+    # Chỉ xoá bản ghi trong DB (truyện, chương, theo dõi, job); KHÔNG xoá file .txt trên đĩa.
+    with SessionLocal() as db:
+        book = db.get(Book, book_id)
+        if not book:
+            raise HTTPException(404, "Không tìm thấy truyện")
+        if db.scalar(select(func.count()).where(Job.book_id == book_id, Job.status.in_(["queued", "running"]))):
+            raise HTTPException(409, "Truyện đang có tác vụ chạy, đợi xong rồi xoá")
+        db.execute(Job.__table__.delete().where(Job.book_id == book_id))
+        watch = db.get(Watch, book_id)
+        if watch:
+            db.delete(watch)
+        db.delete(book)
+        db.commit()
+        return {"deleted": book_id}
+
+
+@app.get("/api/glossary")
+def glossary_terms():
+    path = ROOT / "glossary.json"
+    if not path.exists():
+        return {"terms": []}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    terms = [{"src": k, "dst": v} for k, v in (data.get("replace") or {}).items()
+             if isinstance(v, str) and not k.startswith("_")]
+    return {"terms": terms}
 
 
 @app.post("/api/scan")
@@ -401,13 +489,23 @@ def get_job(job_id: str):
 def list_books():
     with SessionLocal() as db:
         books = db.scalars(select(Book).order_by(Book.created_at.desc())).all()
+        # Số chương đã dịch (VI) + chương VI mới nhất của mỗi truyện, cho trang chủ v2.
+        vi_count = dict(db.execute(select(Chapter.book_id, func.count()).where(Chapter.edit_status == "saved")
+                                   .group_by(Chapter.book_id)).all())
+        latest_idx = select(Chapter.book_id, func.max(Chapter.chapter_index).label("mx")).where(
+            Chapter.edit_status == "saved").group_by(Chapter.book_id).subquery()
+        latest = {c.book_id: {"id": c.id, "index": c.chapter_index, "title": c.title}
+                  for c in db.scalars(select(Chapter).join(latest_idx, (Chapter.book_id == latest_idx.c.book_id)
+                                                           & (Chapter.chapter_index == latest_idx.c.mx)))}
         return [{"id": b.id, "title": b.title or b.source_url, "url": b.source_url,
                  "domain": b.domain, "ongoing": b.ongoing,
                  "cover": f"/api/books/{b.id}/cover" if b.cover_path else None,
                  "cover_url": b.cover_url or None,
                  "last_checked_at": b.last_checked_at.isoformat() if b.last_checked_at else None,
                  "next_check_at": b.next_check_at.isoformat() if b.next_check_at else None,
-                 "chapter_count": len(b.chapters)} for b in books]
+                 "chapter_count": len(b.chapters),
+                 "vi_count": vi_count.get(b.id, 0),
+                 "latest_vi": latest.get(b.id)} for b in books]
 
 
 @app.get("/api/books/{book_id}/chapters")

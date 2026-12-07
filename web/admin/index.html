@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Văn Mạch · Quản trị</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Noto+Serif:wght@600;700;800&family=Noto+Serif+SC&family=Ma+Shan+Zheng&display=swap">
+<style>
+:root{--bg:#0b0c10;--panel:#12131a;--panel2:#171822;--fg:#e8e6ef;--mut:#a9a7b8;--dim:#8d8b9c;--gold:#e8c372;--gold2:#f6dca0;
+  --line:rgba(255,255,255,.08);--ok:#7fd4a8;--warn:#f0a77f;--err:#ff8a8a;--info:#9bb8ff;
+  --serif:'Noto Serif',serif;--sans:'Be Vietnam Pro',sans-serif;--brush:'Ma Shan Zheng',serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px}
+a{color:var(--gold);text-decoration:none}a:hover{color:var(--gold2)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.shell{display:flex;flex-wrap:wrap;min-height:100vh}
+/* sidebar */
+.side{flex:0 0 232px;background:radial-gradient(ellipse 120% 40% at 0% 0%,rgba(70,60,160,.28),transparent 70%),#0d0e16;border-right:1px solid rgba(232,195,114,.14);padding:20px 14px;display:flex;flex-direction:column;gap:4px}
+.logo{display:flex;align-items:center;gap:10px;color:var(--gold2);padding:4px 8px 20px}
+.logo i{width:32px;height:32px;border:1px solid var(--gold);transform:rotate(45deg);display:flex;align-items:center;justify-content:center;font-style:normal;flex:none}
+.logo i span{transform:rotate(-45deg);font-family:var(--brush);font-size:18px}
+.logo b{font-family:var(--serif);font-weight:800;font-size:19px;line-height:1.1}.logo small{display:block;font:500 11px var(--sans);color:var(--mut);letter-spacing:.18em;margin-top:2px}
+.nav a{display:flex;align-items:center;gap:12px;height:44px;padding:0 12px;border-radius:10px;color:var(--mut);font-weight:500}
+.nav a:hover{background:rgba(255,255,255,.04);color:var(--fg)}
+.nav a.on{background:rgba(232,195,114,.12);color:var(--gold2)}
+.nav svg{flex:none}
+.nav .badge{margin-left:auto;background:var(--gold);color:#1d1406;border-radius:10px;font-size:11px;font-weight:700;padding:1px 7px}
+.side .foot{margin-top:auto;padding-top:16px;border-top:1px solid var(--line)}
+/* main */
+.main{flex:999 1 560px;min-width:0;padding:28px 32px 64px}
+.ph{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:24px}
+.ph h1{margin:0;font-family:var(--serif);font-size:28px;font-weight:700;color:#fff;line-height:1.25}
+.ph .sub{color:var(--mut);margin-top:4px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.015));border:1px solid var(--line);border-radius:16px;padding:20px}
+.card h2{margin:0 0 14px;font-size:15px;font-weight:600;color:#fff;display:flex;align-items:center;gap:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;margin-bottom:20px}
+.stat .v{font-family:var(--serif);font-size:30px;color:#fff;font-weight:700}.stat .l{color:var(--mut);font-size:13px;margin-top:2px}
+.stat.g .v{color:var(--gold2)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:20px;align-items:start}
+.btn{height:40px;padding:0 16px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:var(--fg);font-weight:600;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn:hover{border-color:rgba(232,195,114,.5);color:var(--fg)}
+.btn.gold{border:0;background:linear-gradient(180deg,#f2d491,#c99a45);color:#1d1406}
+.btn.danger{border-color:rgba(255,138,138,.35);color:var(--err)}
+.btn.sm{height:34px;padding:0 12px;font-size:13px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.ibtn{width:36px;height:36px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--mut);display:inline-flex;align-items:center;justify-content:center}
+.ibtn:hover{background:rgba(255,255,255,.06);color:var(--fg)}
+.ibtn.danger:hover{color:var(--err)}
+.in{height:42px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.25);padding:0 12px;outline:none;min-width:0}
+.in:focus{border-color:var(--gold)}
+select.in{padding-right:8px}
+label.lb{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--mut);font-weight:500}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.sw{position:relative;width:42px;height:24px;flex:none}
+.sw input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer}
+.sw i{position:absolute;inset:0;border-radius:12px;background:#2b2c36;transition:.2s;pointer-events:none}
+.sw i:after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#bbb;transition:.2s}
+.sw input:checked+i{background:rgba(232,195,114,.85)}.sw input:checked+i:after{left:21px;background:#1d1406}
+.sw input:focus-visible+i{outline:2px solid var(--gold);outline-offset:2px}
+/* tables */
+.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+table{width:100%;border-collapse:collapse;min-width:720px}
+th{text-align:left;font-weight:600;font-size:12px;color:var(--mut);letter-spacing:.04em;padding:12px 14px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.02);white-space:nowrap}
+td{padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.05);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:rgba(232,195,114,.04)}
+.num{font-variant-numeric:tabular-nums;color:var(--mut);white-space:nowrap}
+.ttl{font-weight:600;color:#fff}
+.ellip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 10px;border-radius:10px;white-space:nowrap}
+.pill:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.p-ok{background:rgba(127,212,168,.12);color:var(--ok)}.p-warn{background:rgba(240,167,127,.14);color:var(--warn)}
+.p-err{background:rgba(255,138,138,.12);color:var(--err)}.p-info{background:rgba(155,184,255,.12);color:var(--info)}
+.p-mut{background:rgba(255,255,255,.05);color:var(--dim)}.p-gold{background:rgba(232,195,114,.15);color:var(--gold2)}
+.bar{height:6px;background:rgba(255,255,255,.08);border-radius:3px;overflow:hidden;min-width:80px}.bar i{display:block;height:100%;background:var(--gold);border-radius:3px}
+.bar.ok i{background:var(--ok)}
+.thumb{width:36px;height:50px;border-radius:3px 6px 6px 3px;overflow:hidden;flex:none;display:flex;align-items:center;justify-content:center;font-family:var(--brush);color:#f2d491;font-size:16px}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.seg{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--line);flex-wrap:wrap}
+.seg button{height:32px;padding:0 12px;border-radius:8px;border:0;background:transparent;color:var(--mut);font-size:13px}
+.seg button.on{background:var(--gold);color:#1d1406;font-weight:600}
+.seg button b{font-weight:600;opacity:.75;margin-left:4px}
+.job{display:flex;flex-direction:column;gap:8px;padding:14px 0;border-bottom:1px solid var(--line)}
+.job:last-child{border-bottom:0}
+.job .cur{color:var(--mut);font-size:13px}
+.log{background:#07080b;border:1px solid var(--line);border-radius:12px;padding:14px;font:12.5px/1.6 ui-monospace,Consolas,monospace;color:#c9c7d6;white-space:pre-wrap;word-break:break-word;max-height:70vh;overflow:auto}
+.empty{color:var(--mut);padding:28px;text-align:center}
+.toast{position:fixed;right:20px;bottom:20px;z-index:50;background:#1c1b24;border:1px solid rgba(232,195,114,.35);border-radius:12px;padding:12px 16px;max-width:380px;box-shadow:0 20px 40px -10px rgba(0,0,0,.8);transform:translateY(120%);opacity:0;transition:.25s}
+.toast.show{transform:none;opacity:1}.toast.err{border-color:rgba(255,138,138,.5);color:var(--err)}
+/* drawer */
+.drawer{position:fixed;inset:0;z-index:40;display:none}
+.drawer.open{display:block}
+.drawer .bk{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+.drawer .pn{position:absolute;right:0;top:0;bottom:0;width:min(980px,100%);background:#0f1016;border-left:1px solid rgba(232,195,114,.2);display:flex;flex-direction:column}
+.drawer .hd{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.drawer .bd{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.drawer .bd>div{padding:20px 24px;border-right:1px solid var(--line);white-space:pre-wrap;line-height:1.85}
+.drawer .bd .cn{font-family:'Noto Serif SC',serif;color:#b9b6c4}
+.drawer .bd .vi{font-family:var(--serif);font-weight:400}
+.drawer .bd h3{margin:0 0 12px;font:600 12px var(--sans);letter-spacing:.14em;color:var(--gold)}
+.dup{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.dup:last-child{border-bottom:0}
+@media (max-width:860px){
+  .side{flex:1 1 100%;flex-direction:row;align-items:center;padding:10px 12px;gap:2px;overflow-x:auto;border-right:0;border-bottom:1px solid rgba(232,195,114,.14);position:sticky;top:0;z-index:20}
+  .logo{padding:0 8px 0 0}.logo b,.logo small{display:none}
+  .nav{display:flex;gap:2px}.nav a{height:40px;padding:0 10px;white-space:nowrap}.nav a span.t{display:none}
+  .side .foot{margin:0 0 0 auto;padding:0;border:0}
+  .main{padding:20px 16px 48px}
+  .ph h1{font-size:22px}
+  .drawer .bd{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <a class="logo" href="#/"><i><span>文</span></i><span><b>Văn Mạch</b><small>QUẢN TRỊ</small></span></a>
+    <nav class="nav" id="nav">
+      <a href="#/" data-k="home"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span class="t">Tổng quan</span></a>
+      <a href="#/books" data-k="books"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span class="t">Truyện</span></a>
+      <a href="#/jobs" data-k="jobs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg><span class="t">Tác vụ</span><span class="badge" id="jobBadge" hidden></span></a>
+      <a href="#/logs" data-k="logs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="t">Nhật ký</span></a>
+    </nav>
+    <div class="foot nav"><a href="/"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2zM22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z"/></svg><span class="t">Trang đọc</span></a></div>
+  </aside>
+  <main class="main" id="app"><div class="empty">Đang tải…</div></main>
+</div>
+<div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Xem chương">
+  <div class="bk" data-close></div>
+  <div class="pn"><div class="hd"><div style="flex:1;min-width:0"><div class="ttl ellip" id="dwTitle"></div><div class="num" id="dwSub" style="font-size:12px"></div></div>
+    <button class="btn sm" id="dwPrev">‹ Trước</button><button class="btn sm" id="dwNext">Sau ›</button>
+    <button class="ibtn" data-close aria-label="Đóng"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="bd"><div class="cn"><h3>BẢN GỐC CN</h3><div id="dwRaw"></div></div><div class="vi"><h3>BẢN DỊCH VI</h3><div id="dwVi"></div></div></div></div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const $app = $('#app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(url, body, method) {
+  const opt = body !== undefined || method ? { method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: body !== undefined ? JSON.stringify(body) : undefined } : {};
+  const r = await fetch(url, opt);
+  let d = null; try { d = await r.json(); } catch {}
+  if (!r.ok) throw new Error((d && (typeof d.detail === 'string' ? d.detail : JSON.stringify(d.detail))) || 'Lỗi HTTP ' + r.status);
+  return d;
+}
+let tT; function toast(m, err) { const t = $('#toast'); t.textContent = m; t.className = 'toast show' + (err ? ' err' : ''); clearTimeout(tT); tT = setTimeout(() => t.className = 'toast', 3500); }
+const LS = { get: (k, d) => { try { const v = localStorage.getItem('adm:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => localStorage.setItem('adm:' + k, JSON.stringify(v)) };
+const MODELS = { local: ['deepseek-r1:8b', 'qwen2.5:7b-instruct', 'qwen2.5-coder:7b', 'qwen2.5:3b-instruct'], cloud: ['gpt-4o-mini', 'gpt-4o'] };
+const PAL = [['#5a3a10','#140a03'],['#1f3a6a','#070d1c'],['#5a1f2e','#14060a'],['#1f4a3e','#06130f'],['#3d2a66','#0d0818'],['#4a4a52','#101014']];
+const hash = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+const thumb = b => b.cover ? `<div class="thumb"><img src="${esc(b.cover)}" alt="" loading="lazy"></div>`
+  : `<div class="thumb" style="background:linear-gradient(160deg,${PAL[hash(b.id)%6][0]},${PAL[hash(b.id)%6][1]})">${esc((String(b.title).match(/[一-鿿]/) || [String(b.title).trim()[0] || '?'])[0])}</div>`;
+function ago(iso) { const t = Date.parse(iso || ''); if (!t) return '—'; const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? 'vừa xong' : m < 60 ? m + ' phút trước' : m < 1440 ? Math.round(m / 60) + ' giờ trước' : Math.round(m / 1440) + ' ngày trước'; }
+const JOB_KIND = { scan: 'Crawl', edit: 'Dịch AI' };
+const JOB_ST = { queued: ['Chờ', 'p-info'], running: ['Đang chạy', 'p-gold'], done: ['Xong', 'p-ok'], completed: ['Xong', 'p-ok'], failed: ['Lỗi', 'p-err'], interrupted: ['Gián đoạn', 'p-warn'], partial: ['Xong một phần', 'p-warn'] };
+const jobPill = s => { const [l, c] = JOB_ST[s] || [s, 'p-mut']; return `<span class="pill ${c}">${esc(l)}</span>`; };
+const RAW = { saved: ['Đã tải', 'p-ok'], pending: ['Chưa tải', 'p-mut'], failed: ['Lỗi tải', 'p-err'] };
+const EDIT = { saved: ['Đã dịch', 'p-ok'], pending: ['Chưa dịch', 'p-mut'], editing: ['Đang dịch', 'p-gold'], failed: ['Lỗi dịch', 'p-err'] };
+const pill = (m, s) => { const [l, c] = m[s] || [s, 'p-mut']; return `<span class="pill ${c}">${esc(l)}</span>`; };
+const isRunning = j => j.status === 'queued' || j.status === 'running';
+
+let BOOKS = [];
+async function loadBooks() { BOOKS = await api('/api/books'); return BOOKS; }
+
+/* -------- polling for running jobs -------- */
+let pollT = null, onJobsTick = null;
+async function poll() {
+  clearTimeout(pollT);
+  try {
+    const jobs = await api('/api/jobs?limit=30');
+    const run = jobs.filter(isRunning).length;
+    const b = $('#jobBadge'); b.hidden = !run; b.textContent = run;
+    if (onJobsTick) onJobsTick(jobs);
+    pollT = setTimeout(poll, run ? 2000 : 8000);
+  } catch { pollT = setTimeout(poll, 8000); }
+}
+
+/* -------- views -------- */
+const pageHead = (t, sub, actions = '') => `<div class="ph"><div><h1>${t}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div><div class="row">${actions}</div></div>`;
+
+async function viewHome() {
+  const [st] = await Promise.all([api('/api/stats'), loadBooks()]);
+  const groups = {}; BOOKS.forEach(b => (groups[b.title.trim().toLowerCase()] ??= []).push(b));
+  const dups = Object.values(groups).filter(g => g.length > 1);
+  $app.innerHTML = pageHead('Tổng quan', 'Thêm truyện, theo dõi crawl và dịch') + `
+  <div class="stats">
+    <div class="card stat"><div class="v">${st.books}</div><div class="l">truyện</div></div>
+    <div class="card stat"><div class="v">${st.chapters.toLocaleString('vi')}</div><div class="l">chương · ${st.raw_saved.toLocaleString('vi')} đã tải</div></div>
+    <div class="card stat g"><div class="v">${st.vi_saved.toLocaleString('vi')}</div><div class="l">chương đã dịch VI</div></div>
+    <div class="card stat"><div class="v">${st.watching}</div><div class="l">truyện đang theo dõi</div></div>
+    <div class="card stat"><div class="v" style="color:${st.edit_failed ? 'var(--err)' : '#fff'}">${st.edit_failed}</div><div class="l">chương dịch lỗi</div></div>
+  </div>
+  <div class="cols">
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <form class="card" id="addForm">
+        <h2>Thêm truyện mới</h2>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <label class="lb">Link mục lục / trang truyện<input class="in" id="addUrl" type="url" required placeholder="https://…" autocomplete="off"></label>
+          <div class="row" style="justify-content:space-between">
+            <label class="row" style="gap:10px;color:var(--mut)"><span class="sw"><input type="checkbox" id="addOngoing" checked><i></i></span>Truyện đang ra · tự kiểm tra chương mới</label>
+            <button class="btn gold" type="submit">Bắt đầu crawl</button>
+          </div>
+          <div class="num" style="font-size:12px">Nếu link đã có trong thư viện, hệ thống sẽ quét lại để lấy chương mới.</div>
+        </div>
+      </form>
+      ${dups.length ? `<div class="card"><h2><span class="pill p-warn">${dups.length}</span> Truyện bị trùng</h2>
+        ${dups.map(g => g.map((b, i) => `<div class="dup">${thumb(b)}<div style="flex:1;min-width:0"><div class="ttl ellip">${esc(b.title)}</div>
+          <div class="num" style="font-size:12px">${b.chapter_count} chương · ${b.vi_count} VI · ${esc(b.domain)} · cập nhật ${ago(b.last_checked_at)}</div></div>
+          ${i === 0 ? '<span class="pill p-ok">Giữ</span>' : `<button class="btn sm danger" data-del="${b.id}">Xoá</button>`}</div>`).join('')).join('<div style="height:10px"></div>')}
+        <div class="num" style="font-size:12px;margin-top:10px">Xoá chỉ gỡ khỏi DB, không xoá file trên đĩa.</div></div>` : ''}
+    </div>
+    <div class="card"><h2>Tác vụ gần đây <a href="#/jobs" style="margin-left:auto;font-size:13px;font-weight:500">Xem tất cả</a></h2><div id="homeJobs"><div class="empty">Đang tải…</div></div></div>
+  </div>`;
+  $('#addForm').onsubmit = async e => {
+    e.preventDefault();
+    try { const r = await api('/api/scan', { url: $('#addUrl').value.trim(), ongoing: $('#addOngoing').checked });
+      toast('Đã thêm vào hàng chờ crawl'); $('#addUrl').value = ''; poll(); location.hash = '#/book/' + r.book_id; }
+    catch (err) { toast(err.message, true); }
+  };
+  bindDelete(viewHome);
+  onJobsTick = jobs => { const el = $('#homeJobs'); if (el) el.innerHTML = jobsHTML(jobs.slice(0, 6)); };
+  poll();
+}
+
+function jobsHTML(jobs) {
+  if (!jobs.length) return '<div class="empty">Chưa có tác vụ nào.</div>';
+  return jobs.map(j => `<div class="job">
+    <div class="row" style="justify-content:space-between"><div class="row" style="min-width:0;flex:1"><span class="pill p-mut">${JOB_KIND[j.kind] || esc(j.kind)}</span>
+      <a class="ttl ellip" href="#/book/${j.book_id}" style="color:#fff;min-width:0;flex:1">${esc(j.book_title || j.book_id)}</a></div>
+      ${jobPill(j.status)}</div>
+    ${j.total ? `<div class="row"><div class="bar ${j.status === 'done' || j.status === 'completed' ? 'ok' : ''}" style="flex:1"><i style="width:${j.percent}%"></i></div><span class="num">${j.completed}/${j.total}</span></div>` : ''}
+    <div class="cur ellip">${esc(j.stop_reason || j.current || '')}</div>
+    <div class="row num" style="font-size:12px;justify-content:space-between"><span>${ago(j.updated_at || j.created_at)}</span>
+      ${j.errors?.length ? `<details><summary style="cursor:pointer;color:var(--err)">${j.errors.length} lỗi</summary><div class="log" style="margin-top:8px;max-height:200px">${esc(j.errors.map(e => typeof e === 'string' ? e : JSON.stringify(e)).join('\n'))}</div></details>` : ''}</div>
+  </div>`).join('');
+}
+
+function bindDelete(after) {
+  $$('[data-del]').forEach(b => b.onclick = async () => {
+    const bk = BOOKS.find(x => x.id === b.dataset.del);
+    if (!confirm(`Xoá "${bk?.title}" (${bk?.chapter_count} chương) khỏi DB?\nFile trên đĩa vẫn giữ nguyên.`)) return;
+    try { await api('/api/books/' + b.dataset.del, undefined, 'DELETE'); toast('Đã xoá'); after(); } catch (e) { toast(e.message, true); }
+  });
+}
+
+async function viewBooks() {
+  await loadBooks();
+  const q = (LS.get('bq', '') || '').toLowerCase();
+  const list = BOOKS.filter(b => !q || b.title.toLowerCase().includes(q) || b.domain.includes(q));
+  $app.innerHTML = pageHead('Truyện', `${BOOKS.length} truyện trong thư viện`,
+    `<input class="in" id="bq" placeholder="Lọc theo tên / nguồn…" value="${esc(q)}" style="width:240px"><a class="btn gold" href="#/">+ Thêm truyện</a>`) + `
+  <div class="tbl-wrap"><table>
+    <thead><tr><th></th><th>Truyện</th><th>Tiến độ dịch</th><th>Theo dõi</th><th>Cập nhật</th><th style="text-align:right">Thao tác</th></tr></thead>
+    <tbody>${list.map(b => { const pct = b.chapter_count ? Math.round(b.vi_count / b.chapter_count * 100) : 0; return `<tr>
+      <td style="width:52px">${thumb(b)}</td>
+      <td style="max-width:360px"><a class="ttl ellip" style="display:block;color:#fff" href="#/book/${b.id}">${esc(b.title)}</a><div class="num ellip" style="font-size:12px">${esc(b.domain)}</div></td>
+      <td style="min-width:170px"><div class="row" style="gap:8px;flex-wrap:nowrap"><div class="bar" style="flex:1"><i style="width:${pct}%"></i></div><span class="num">${b.vi_count}/${b.chapter_count}</span></div></td>
+      <td><label class="sw" title="Tự kiểm tra chương mới"><input type="checkbox" data-watch="${b.id}" ${b.ongoing ? 'checked' : ''} aria-label="Theo dõi ${esc(b.title)}"><i></i></label></td>
+      <td class="num">${ago(b.last_checked_at)}</td>
+      <td style="text-align:right;white-space:nowrap">${actionBtns(b)}</td></tr>`; }).join('') || `<tr><td colspan="6" class="empty">Không có truyện.</td></tr>`}</tbody>
+  </table></div>`;
+  const bq = $('#bq'); bq.oninput = () => { LS.set('bq', bq.value); const p = bq.selectionStart; viewBooks().then(() => { $('#bq').focus(); $('#bq').setSelectionRange(p, p); }); };
+  bindBookActions(viewBooks);
+}
+const ICON = {
+  check: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  cover: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/>',
+  zip: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+  edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  del: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+  read: '<path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2zM22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z"/>' };
+const ib = (k, label, attr, cls = '') => `<button class="ibtn ${cls}" ${attr} title="${label}" aria-label="${label}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${ICON[k]}</svg></button>`;
+const actionBtns = b => ib('check', 'Kiểm tra chương mới ngay', `data-check="${b.id}"`) + ib('cover', 'Lấy lại ảnh bìa', `data-cover="${b.id}"`) +
+  `<a class="ibtn" href="/api/books/${b.id}/export" title="Xuất ZIP" aria-label="Xuất ZIP"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${ICON.zip}</svg></a>` +
+  ib('edit', 'Đổi tên', `data-rename="${b.id}"`) + ib('del', 'Xoá khỏi DB', `data-del="${b.id}"`, 'danger');
+
+function bindBookActions(after) {
+  $$('[data-watch]').forEach(i => i.onchange = async () => {
+    try { await api(`/api/books/${i.dataset.watch}/watch`, { enabled: i.checked }); toast(i.checked ? 'Đã bật theo dõi' : 'Đã tắt theo dõi'); }
+    catch (e) { i.checked = !i.checked; toast(e.message, true); } });
+  $$('[data-check]').forEach(b => b.onclick = async () => {
+    try { await api(`/api/books/${b.dataset.check}/check-now`, {}); toast('Đang kiểm tra chương mới…'); poll(); } catch (e) { toast(e.message, true); } });
+  $$('[data-cover]').forEach(b => b.onclick = async () => {
+    b.disabled = true; try { const r = await api(`/api/books/${b.dataset.cover}/refresh-cover`, {}); toast(r.cover ? 'Đã cập nhật ảnh bìa' : 'Không tìm thấy ảnh bìa', !r.cover); after(); }
+    catch (e) { toast(e.message, true); } finally { b.disabled = false; } });
+  $$('[data-rename]').forEach(b => b.onclick = async () => {
+    const bk = BOOKS.find(x => x.id === b.dataset.rename); const t = prompt('Tên truyện mới:', bk?.title || ''); if (!t || t === bk?.title) return;
+    try { await api('/api/books/' + b.dataset.rename, { title: t }, 'PATCH'); toast('Đã đổi tên'); after(); } catch (e) { toast(e.message, true); } });
+  bindDelete(after === viewBook ? () => location.hash = '#/books' : after);
+}
+
+/* -------- book detail -------- */
+let CH = [], curBook = null;
+const bs = { filter: 'all', page: 0, sel: new Set(), q: '' };
+async function viewBook(id) {
+  if (curBook !== id) { curBook = id; bs.filter = 'all'; bs.page = 0; bs.sel = new Set(); bs.q = ''; }
+  await loadBooks();
+  const b = BOOKS.find(x => x.id === id);
+  if (!b) { $app.innerHTML = '<div class="empty">Không tìm thấy truyện. <a href="#/books">Về danh sách</a></div>'; return; }
+  CH = await api(`/api/books/${id}/chapters`);
+  const cnt = { all: CH.length, untr: CH.filter(c => c.raw_status === 'saved' && c.edit_status !== 'saved').length,
+    vi: CH.filter(c => c.edit_status === 'saved').length, fail: CH.filter(c => c.edit_status === 'failed' || c.raw_status === 'failed').length,
+    noraw: CH.filter(c => c.raw_status !== 'saved').length };
+  const F = { all: () => true, untr: c => c.raw_status === 'saved' && c.edit_status !== 'saved', vi: c => c.edit_status === 'saved',
+    fail: c => c.edit_status === 'failed' || c.raw_status === 'failed', noraw: c => c.raw_status !== 'saved' };
+  const q = bs.q.trim().toLowerCase();
+  const list = CH.filter(F[bs.filter]).filter(c => !q || String(c.index) === q || c.title.toLowerCase().includes(q));
+  const PS = 100, pages = Math.max(1, Math.ceil(list.length / PS)); bs.page = Math.min(bs.page, pages - 1);
+  const slice = list.slice(bs.page * PS, bs.page * PS + PS);
+  const prov = LS.get('prov', 'local'), model = LS.get('model', MODELS[prov][0]);
+  $app.innerHTML = `
+  <a href="#/books" style="color:var(--mut);display:inline-flex;height:36px;align-items:center">← Danh sách truyện</a>
+  <div class="ph" style="margin-top:6px"><div class="row" style="gap:16px;flex-wrap:nowrap;min-width:0">${thumb(b).replace('class="thumb"', 'class="thumb" style="width:56px;height:78px;font-size:26px"')}
+    <div style="min-width:0"><h1>${esc(b.title)}</h1><div class="sub"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.domain)} ↗</a> · cập nhật ${ago(b.last_checked_at)} · <a href="/#/book/${b.id}">Xem trên trang đọc</a></div></div></div>
+    <div class="row"><label class="row" style="gap:8px;color:var(--mut)"><span class="sw"><input type="checkbox" data-watch="${b.id}" ${b.ongoing ? 'checked' : ''}><i></i></span>Theo dõi</label>${actionBtns(b)}</div></div>
+  <div class="stats">
+    <div class="card stat"><div class="v">${CH.length}</div><div class="l">chương gốc</div></div>
+    <div class="card stat g"><div class="v">${cnt.vi}</div><div class="l">đã dịch VI · ${CH.length ? Math.round(cnt.vi / CH.length * 100) : 0}%</div></div>
+    <div class="card stat"><div class="v">${cnt.untr}</div><div class="l">đã tải, chưa dịch</div></div>
+    <div class="card stat"><div class="v" style="color:${cnt.fail ? 'var(--err)' : '#fff'}">${cnt.fail}</div><div class="l">chương lỗi</div></div>
+  </div>
+  <div class="card" style="margin-bottom:20px"><h2>Dịch bằng AI</h2>
+    <div class="row" style="align-items:flex-end;gap:12px">
+      <label class="lb">Nguồn<select class="in" id="prov"><option value="local">Local · Ollama</option><option value="cloud">Cloud · OpenAI</option></select></label>
+      <label class="lb">Model<select class="in" id="model"></select></label>
+      <label class="lb">Phạm vi<select class="in" id="scope">
+        <option value="sel">Các chương đã chọn</option><option value="next">N chương chưa dịch tiếp theo</option><option value="range">Từ chương … đến …</option><option value="failed">Chương dịch lỗi</option></select></label>
+      <label class="lb" id="nWrap">Số chương<input class="in" id="nCount" type="number" min="1" value="${LS.get('n', 10)}" style="width:90px"></label>
+      <label class="lb" id="rWrap" hidden>Từ – đến<span class="row" style="gap:6px;flex-wrap:nowrap"><input class="in" id="rFrom" type="number" min="1" style="width:90px"><input class="in" id="rTo" type="number" min="1" style="width:90px"></span></label>
+      <button class="btn gold" id="runEdit" style="height:42px">Bắt đầu dịch <span id="runN" class="num" style="color:#1d1406"></span></button>
+    </div></div>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px">
+    <div class="seg">${[['all','Tất cả'],['untr','Chưa dịch'],['vi','Đã dịch'],['fail','Lỗi'],['noraw','Chưa tải']].map(([k,l]) => `<button data-f="${k}" class="${bs.filter===k?'on':''}">${l}<b>${cnt[k]}</b></button>`).join('')}</div>
+    <div class="row"><input class="in" id="chq" placeholder="Số chương / tên…" value="${esc(bs.q)}" style="width:200px">
+      ${pages > 1 ? `<span class="row" style="gap:4px"><button class="ibtn" id="pgPrev" aria-label="Trang trước" ${bs.page ? '' : 'disabled'}>‹</button><span class="num">${bs.page + 1}/${pages}</span><button class="ibtn" id="pgNext" aria-label="Trang sau" ${bs.page < pages - 1 ? '' : 'disabled'}>›</button></span>` : ''}</div></div>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th style="width:40px"><input type="checkbox" id="selAll" aria-label="Chọn cả trang"></th><th style="width:70px">#</th><th>Tiêu đề</th><th>Bản gốc</th><th>Bản dịch</th><th style="text-align:right">Xem</th></tr></thead>
+    <tbody>${slice.map(c => `<tr>
+      <td><input type="checkbox" data-sel="${c.id}" ${bs.sel.has(c.id) ? 'checked' : ''} ${c.raw_status === 'saved' ? '' : 'disabled'} aria-label="Chọn chương ${c.index}"></td>
+      <td class="num">${c.index}</td><td style="max-width:420px"><div class="ellip">${esc(c.title)}</div></td>
+      <td>${pill(RAW, c.raw_status)}</td><td>${pill(EDIT, c.edit_status)}</td>
+      <td style="text-align:right">${c.raw_status === 'saved' || c.edit_status === 'saved' ? `<button class="btn sm" data-view="${c.id}">Xem CN ⇄ VI</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Không có chương phù hợp.</td></tr>'}</tbody>
+  </table></div>`;
+  bindBookActions(viewBook);
+  $$('[data-f]').forEach(x => x.onclick = () => { bs.filter = x.dataset.f; bs.page = 0; viewBook(id); });
+  const chq = $('#chq'); chq.oninput = () => { bs.q = chq.value; bs.page = 0; const p = chq.selectionStart; viewBook(id).then(() => { $('#chq').focus(); $('#chq').setSelectionRange(p, p); }); };
+  $('#pgPrev') && ($('#pgPrev').onclick = () => { bs.page--; viewBook(id); });
+  $('#pgNext') && ($('#pgNext').onclick = () => { bs.page++; viewBook(id); });
+  $$('[data-sel]').forEach(x => x.onchange = () => { x.checked ? bs.sel.add(x.dataset.sel) : bs.sel.delete(x.dataset.sel); updRun(); });
+  $('#selAll').onchange = e => { $$('[data-sel]:not(:disabled)').forEach(x => { x.checked = e.target.checked; e.target.checked ? bs.sel.add(x.dataset.sel) : bs.sel.delete(x.dataset.sel); }); updRun(); };
+  $$('[data-view]').forEach(x => x.onclick = () => openDrawer(id, x.dataset.view));
+  // AI panel
+  const pv = $('#prov'), md = $('#model'), sc = $('#scope');
+  pv.value = prov; const fill = () => { md.innerHTML = MODELS[pv.value].map(m => `<option>${m}</option>`).join(''); md.value = MODELS[pv.value].includes(LS.get('model')) ? LS.get('model') : MODELS[pv.value][0]; };
+  fill(); md.value = MODELS[prov].includes(model) ? model : md.value;
+  try { const cfg = await api('/api/config'); pv.querySelector('[value=cloud]').disabled = !cfg.cloud_available; } catch {}
+  pv.onchange = () => { LS.set('prov', pv.value); fill(); LS.set('model', md.value); };
+  md.onchange = () => LS.set('model', md.value);
+  sc.value = LS.get('scope', bs.sel.size ? 'sel' : 'next');
+  const pick = () => {
+    const ok = c => c.raw_status === 'saved';
+    if (sc.value === 'sel') return CH.filter(c => bs.sel.has(c.id) && ok(c));
+    if (sc.value === 'failed') return CH.filter(c => c.edit_status === 'failed' && ok(c));
+    if (sc.value === 'range') { const a = +$('#rFrom').value, z = +$('#rTo').value; return a && z ? CH.filter(c => c.index >= a && c.index <= z && ok(c)) : []; }
+    return CH.filter(c => ok(c) && c.edit_status !== 'saved' && c.edit_status !== 'editing').slice(0, Math.max(1, +$('#nCount').value || 1));
+  };
+  function updRun() {
+    $('#nWrap').hidden = sc.value !== 'next'; $('#rWrap').hidden = sc.value !== 'range';
+    const n = pick().length; $('#runN').textContent = `(${n})`; $('#runEdit').disabled = !n;
+  }
+  sc.onchange = () => { LS.set('scope', sc.value); updRun(); };
+  $('#nCount').oninput = () => { LS.set('n', +$('#nCount').value || 10); updRun(); };
+  $('#rFrom').oninput = $('#rTo').oninput = updRun;
+  updRun();
+  $('#runEdit').onclick = async () => {
+    const ids = pick().map(c => c.id); if (!ids.length) return;
+    const re = pick().filter(c => c.edit_status === 'saved').length;
+    if (re && !confirm(`${re} chương đã có bản dịch sẽ bị dịch lại (ghi đè). Tiếp tục?`)) return;
+    try { await api(`/api/books/${id}/edit`, { chapter_ids: ids, provider: pv.value, model: md.value, target_language: 'Vietnamese' });
+      toast(`Đã đưa ${ids.length} chương vào hàng dịch`); bs.sel.clear(); poll(); location.hash = '#/jobs'; }
+    catch (e) { toast(e.message, true); }
+  };
+}
+
+/* -------- drawer: CN ⇄ VI -------- */
+let dw = null;
+async function openDrawer(bid, cid) {
+  const i = CH.findIndex(c => c.id === cid); if (i < 0) return;
+  const c = CH[i]; dw = { bid, i };
+  $('#drawer').classList.add('open');
+  $('#dwTitle').textContent = c.title; $('#dwSub').textContent = `Chương ${c.index} · ${c.raw_status === 'saved' ? 'đã tải' : 'chưa tải'} · ${(EDIT[c.edit_status] || [c.edit_status])[0]}`;
+  $('#dwRaw').textContent = $('#dwVi').textContent = 'Đang tải…';
+  const get = async k => { const r = await fetch(`/api/books/${bid}/chapters/${cid}/${k}`); return r.ok ? r.text() : '— chưa có —'; };
+  const [raw, vi] = await Promise.all([get('raw'), get('edited')]);
+  if (dw && CH[dw.i]?.id === cid) { $('#dwRaw').textContent = raw; $('#dwVi').textContent = vi; $('#drawer .bd').scrollTop = 0; }
+  $('#dwPrev').disabled = i === 0; $('#dwNext').disabled = i === CH.length - 1;
+}
+$('#dwPrev').onclick = () => dw && dw.i > 0 && openDrawer(dw.bid, CH[dw.i - 1].id);
+$('#dwNext').onclick = () => dw && dw.i < CH.length - 1 && openDrawer(dw.bid, CH[dw.i + 1].id);
+$$('[data-close]').forEach(x => x.onclick = () => { $('#drawer').classList.remove('open'); dw = null; });
+addEventListener('keydown', e => { if (e.key === 'Escape' && dw) { $('#drawer').classList.remove('open'); dw = null; } });
+
+async function viewJobs() {
+  $app.innerHTML = pageHead('Tác vụ', 'Crawl và dịch AI · tự làm mới khi có tác vụ đang chạy') + `<div class="cols"><div class="card"><h2>Đang chạy</h2><div id="jRun"></div></div><div class="card"><h2>Gần đây</h2><div id="jDone"></div></div></div>`;
+  onJobsTick = jobs => { if (!$('#jRun')) return; $('#jRun').innerHTML = jobsHTML(jobs.filter(isRunning)); $('#jDone').innerHTML = jobsHTML(jobs.filter(j => !isRunning(j))); };
+  poll();
+}
+
+let logT = null;
+async function viewLogs() {
+  $app.innerHTML = pageHead('Nhật ký', '', `<label class="row" style="gap:8px;color:var(--mut)"><span class="sw"><input type="checkbox" id="logAuto" ${LS.get('logAuto', true) ? 'checked' : ''}><i></i></span>Tự làm mới</label><button class="btn sm" id="logRef">Làm mới</button>`) + `<div class="log" id="logBox">Đang tải…</div><div class="num" id="logPath" style="font-size:12px;margin-top:8px"></div>`;
+  const load = async () => { clearTimeout(logT); if (!$('#logBox')) return;
+    try { const d = await api('/api/logs?lines=300'); const box = $('#logBox'); const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+      box.textContent = d.lines.join('') || '(trống)'; $('#logPath').textContent = d.path; if (atEnd) box.scrollTop = box.scrollHeight; } catch (e) { $('#logBox').textContent = e.message; }
+    if ($('#logAuto')?.checked) logT = setTimeout(load, 3000); };
+  $('#logRef').onclick = load; $('#logAuto').onchange = e => { LS.set('logAuto', e.target.checked); load(); };
+  await load(); const box = $('#logBox'); box.scrollTop = box.scrollHeight;
+}
+
+/* -------- router -------- */
+async function route() {
+  onJobsTick = null; clearTimeout(logT);
+  const [, a, b] = location.hash.split('/');
+  const k = a === 'book' ? 'books' : (a || 'home');
+  $$('#nav a').forEach(x => x.classList.toggle('on', x.dataset.k === k));
+  try {
+    if (a === 'books') await viewBooks();
+    else if (a === 'book' && b) await viewBook(b);
+    else if (a === 'jobs') await viewJobs();
+    else if (a === 'logs') await viewLogs();
+    else await viewHome();
+  } catch (e) { $app.innerHTML = `<div class="empty">Lỗi: ${esc(e.message)}</div>`; }
+}
+addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
+route(); poll();
+</script>
+</body>
+</html>
