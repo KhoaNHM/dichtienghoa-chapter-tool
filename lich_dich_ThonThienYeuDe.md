@@ -1,0 +1,5 @@
+Tiếp tục dịch Thôn Thiên Yêu Đế đến hết truyện theo `huong_dan_dich_ThonThienYeuDe.md`. Đọc lại hướng dẫn và `truyen_VI_ThonThienYeuDe/_glossary.md` đầu mỗi lượt. Xác minh mốc chương cuối đã đối chiếu trong glossary, tệp bản dịch và cơ sở dữ liệu ứng dụng. Bắt đầu từ chương liền sau mốc đó, đối chiếu tệp đã có trước khi quyết định dịch lại.
+
+Dùng ba trợ lý dịch song song, phân chương riêng cho từng trợ lý. Dịch từ nguyên văn tiếng Trung, đối chiếu toàn văn, lưu mỗi chương thành tệp UTF-8 riêng trong `truyen_VI_ThonThienYeuDe`. Sau mỗi đợt, đồng bộ ứng dụng và cập nhật thuật ngữ cùng mốc chương cuối đã kiểm tra liên tục trong `_glossary.md`. Kiểm tra kết quả đồng bộ. Tiếp tục đợt kế tiếp nếu còn dung lượng.
+
+Nếu có số liệu cho thấy phiên đã chạm 85% giới hạn, hoặc hệ thống báo hết hạn mức, hãy lưu và chốt phần đã đối chiếu, rồi kết thúc lượt để lịch chạy sau nối lại. Nếu giới hạn chưa reset, kết thúc lượt sớm. Nếu đã dịch và xác minh tới hết truyện, xác nhận kết quả rồi vô hiệu hóa tác vụ Windows có tên `ThonThienYeuDe-Translate`.
