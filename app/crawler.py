@@ -161,6 +161,8 @@ BROWSER_HOSTS: set[str] = set()  # hosts that must go through the shared browser
 _LAST_HIT: dict[str, float] = {}
 _HOST_LOCKS: dict[str, asyncio.Lock] = {}
 MIN_DELAY = float(os.environ.get("NOVEL_MIN_DELAY", "0.4"))
+# Hosts that rate-limit harder than the default pace (xszj sends x-ratelimit-limit: 40).
+HOST_MIN_DELAY = {"xszj.org": 2.0}
 
 
 async def throttle(host: str) -> None:
@@ -174,48 +176,65 @@ async def throttle(host: str) -> None:
     if lock is None:
         lock = _HOST_LOCKS.setdefault(host, asyncio.Lock())
     async with lock:
-        wait = _LAST_HIT.get(host, 0) + MIN_DELAY - time.monotonic()
+        wait = _LAST_HIT.get(host, 0) + max(MIN_DELAY, HOST_MIN_DELAY.get(host, 0)) - time.monotonic()
         if wait > 0:
             await asyncio.sleep(wait)
         _LAST_HIT[host] = time.monotonic()
 
 
+_CLIENTS: dict[tuple[int, str | None], httpx.AsyncClient] = {}
+
+
+def _shared_client() -> httpx.AsyncClient:
+    """One pooled client per event loop (+proxy), so parallel downloads reuse
+    keep-alive connections instead of paying a fresh TLS handshake per request.
+    Measured on changjin: ~4s/request with a client per call under 16-way
+    concurrency vs ~1s with a shared pool."""
+    proxy = os.environ.get("NOVEL_PROXY_URL") or os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    key = (id(asyncio.get_running_loop()), proxy)
+    client = _CLIENTS.get(key)
+    if client is None or client.is_closed:
+        headers = {"User-Agent": "Mozilla/5.0 (compatible; NovelEditor/1.0; +local-user-agent)"}
+        client = httpx.AsyncClient(follow_redirects=False, headers=headers, proxy=proxy,
+                                   limits=httpx.Limits(max_connections=32, max_keepalive_connections=16))
+        _CLIENTS[key] = client
+    return client
+
+
 async def fetch_html(url: str, timeout: float = 25) -> tuple[str, str]:
     validate_public_url(url)
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; NovelEditor/1.0; +local-user-agent)"}
-    proxy = os.environ.get("NOVEL_PROXY_URL") or os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
-    async with httpx.AsyncClient(follow_redirects=False, timeout=timeout, headers=headers, proxy=proxy) as client:
-        target = url
-        for redirect in range(6):
-            validate_public_url(target)
-            response = None
-            for attempt in range(2):
-                try:
-                    response = await client.get(target)
-                    break
-                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout):
-                    if attempt == 1:
-                        raise
-                    await asyncio.sleep(0.4 + random.random() * 0.15)
-            if response is None:
-                raise httpx.ConnectError("No response after retries")
-            if response.is_redirect:
-                target = urljoin(target, response.headers.get("location", ""))
-                continue
-            if response.headers.get("cf-mitigated") == "challenge" or (
-                    response.status_code in (403, 429, 503) and CHALLENGE_MARKERS.search(response.text[:20000])):
-                raise ChallengeRequired(f"HTTP {response.status_code} verification page")
-            response.raise_for_status()
-            break
-        else:
-            raise ValueError("Website chuyển hướng quá nhiều lần.")
-        if len(response.content) > 12_000_000:
-            raise ValueError("Trang vượt quá giới hạn tải 12 MB.")
-        encoding = response.encoding or "utf-8"
-        document = response.content.decode(encoding, errors="replace")
-        if CHALLENGE_MARKERS.search(document[:20000]) and len(document) < 60000:
-            raise ChallengeRequired("verification page served with HTTP 200")
-        return document, str(response.url)
+    client = _shared_client()
+    target = url
+    for redirect in range(6):
+        validate_public_url(target)
+        response = None
+        for attempt in range(2):
+            try:
+                response = await client.get(target, timeout=timeout)
+                break
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout):
+                if attempt == 1:
+                    raise
+                await asyncio.sleep(0.4 + random.random() * 0.15)
+        if response is None:
+            raise httpx.ConnectError("No response after retries")
+        if response.is_redirect:
+            target = urljoin(target, response.headers.get("location", ""))
+            continue
+        if response.headers.get("cf-mitigated") == "challenge" or (
+                response.status_code in (403, 429, 503) and CHALLENGE_MARKERS.search(response.text[:20000])):
+            raise ChallengeRequired(f"HTTP {response.status_code} verification page")
+        response.raise_for_status()
+        break
+    else:
+        raise ValueError("Website chuyển hướng quá nhiều lần.")
+    if len(response.content) > 12_000_000:
+        raise ValueError("Trang vượt quá giới hạn tải 12 MB.")
+    encoding = response.encoding or "utf-8"
+    document = response.content.decode(encoding, errors="replace")
+    if CHALLENGE_MARKERS.search(document[:20000]) and len(document) < 60000:
+        raise ChallengeRequired("verification page served with HTTP 200")
+    return document, str(response.url)
 
 
 StatusCallback = Callable[[str], Awaitable[None]]
@@ -465,6 +484,29 @@ def extract_cover(document: str, base_url: str) -> str | None:
     return None
 
 
+def extract_book_meta(document: str) -> dict[str, str]:
+    """Original (Chinese) title and author from a novel's detail page; "" when not found."""
+    soup = BeautifulSoup(document, "html.parser")
+
+    def meta(name: str) -> str:
+        tag = soup.find("meta", attrs={"property": name}) or soup.find("meta", attrs={"name": name})
+        return (tag.get("content") or "").strip() if tag else ""
+
+    def text(selector: str) -> str:
+        tag = soup.select_one(selector)
+        return tag.get_text(" ", strip=True) if tag else ""
+
+    # <meta name="author"> is skipped on purpose: sites put their own name there.
+    author = meta("og:novel:author") or re.sub(r"^(Tác giả|作者)\s*[:：]\s*", "", text("p.author"))
+    if not author:
+        found = re.search(r"tác giả ([^.]+)\.|由作家(.+?)所作", meta("description"))
+        author = (found.group(1) or found.group(2)) if found else ""
+    original = meta("og:novel:book_name") or text(".original-title .chinese-text")
+    if not re.search(r"[一-鿿]", original):
+        original = ""
+    return {"author": author.strip()[:255], "original_title": original[:500]}
+
+
 async def download_image(url: str, referer: str = "", timeout: float = 25) -> tuple[bytes, str] | None:
     """Download an image with a browser-like UA/Referer. Returns (bytes, content_type) or None."""
     try:
@@ -564,9 +606,30 @@ async def fetch_chapter(url: str, on_status: StatusCallback | None = None) -> tu
     adapter = adapter_for(url)
     document, final_url, via_browser = await fetch_page(url, on_status=on_status)
     try:
-        return adapter.extract_chapter(document)
+        title, body = adapter.extract_chapter(document)
     except ValueError:
         if via_browser:
             raise
-        document, _ = await render_html(final_url, on_status=on_status, expand=False)
-        return adapter.extract_chapter(document)
+        document, final_url = await render_html(final_url, on_status=on_status, expand=False)
+        title, body = adapter.extract_chapter(document)
+
+    # Some sources split one chapter across sequential sub-pages (e.g. changjin's
+    # <cid>_2.html). When the adapter can point at the next sub-page, rejoin them so the
+    # editor receives the whole chapter as one body. The title stays from the first page.
+    next_page = getattr(adapter, "next_page", None)
+    if callable(next_page):
+        current_doc, current_url, seen = document, final_url, {canonical(final_url)}
+        for _ in range(30):  # hard cap on sub-pages per chapter
+            following = next_page(current_doc, current_url)
+            if not following or following in seen:
+                break
+            seen.add(following)
+            current_doc, current_url, _via = await fetch_page(following, on_status=on_status)
+            try:
+                _part_title, part = adapter.extract_chapter(current_doc)
+            except ValueError as exc:
+                # Fail the chapter so a later scan retries it; never save a truncated one.
+                raise RuntimeError(f"Thiếu trang con {following}: {exc}") from exc
+            if part:
+                body = f"{body}\n\n{part}"
+    return title, body

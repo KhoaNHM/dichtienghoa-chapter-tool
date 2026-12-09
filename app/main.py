@@ -21,10 +21,11 @@ from pydantic import BaseModel, HttpUrl
 from sqlalchemy import func, select, text, update
 
 from .browser import VerificationTimeout, session as browser_session
-from .crawler import (canonical, discover, download_image, extract_cover, fetch_chapter,
+from .crawler import (canonical, discover, download_image, extract_book_meta, extract_cover, fetch_chapter,
                       fetch_page, validate_public_url)
 from .db import DATA, Base, SessionLocal, engine
 from .editing import apply_glossary, polish
+from .llm_monitor import router as llm_router
 from .models import Book, Chapter, Job, Watch, utcnow
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,7 +51,8 @@ def configure_logging() -> None:
 
 def ensure_schema() -> None:
     """Add columns introduced after a DB was first created (SQLite has no auto-migrate)."""
-    wanted = {"cover_url": "TEXT DEFAULT ''", "cover_path": "TEXT"}
+    wanted = {"cover_url": "TEXT DEFAULT ''", "cover_path": "TEXT",
+              "original_title": "TEXT DEFAULT ''", "author": "TEXT DEFAULT ''"}
     with engine.begin() as conn:
         have = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(books)").fetchall()}
         for col, decl in wanted.items():
@@ -122,18 +124,25 @@ _COVER_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
 
 
 async def grab_cover(book_id: str, source_url: str, report=None, force: bool = False) -> dict | None:
-    """Best-effort: find the novel's cover (og:image) and clone it to local disk."""
+    """Best-effort: save the novel's author/original title and clone its cover to local disk."""
     with SessionLocal() as db:
         book = db.get(Book, book_id)
         if not book:
             return None
-        if not force and book.cover_path and Path(book.cover_path).is_file():
+        if not force and book.author and book.cover_path and Path(book.cover_path).is_file():
             return {"cover": f"/api/books/{book_id}/cover", "cover_url": book.cover_url or None}
     try:
         html, final_url, _ = await fetch_page(source_url, on_status=report)
     except Exception as exc:  # noqa: BLE001 - cover is optional, never fail a scan over it
         logger.warning("Cover page fetch failed for %s: %s", book_id, exc)
         return None
+    meta = extract_book_meta(html)
+    with SessionLocal() as db:
+        book = db.get(Book, book_id)
+        if book:
+            book.author = meta["author"] or book.author
+            book.original_title = meta["original_title"] or book.original_title
+            db.commit()
     cover_url = extract_cover(html, final_url)
     if not cover_url:
         return None
@@ -357,15 +366,14 @@ def home():
     return (ROOT / "web" / "v2" / "index.html").read_text(encoding="utf-8")
 
 
-@app.get("/v1", response_class=HTMLResponse)
-def home_v1():
-    # Giao diện cũ, giữ lại để dự phòng.
-    return (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-
-
-@app.get("/read", response_class=HTMLResponse)
-def reader():
-    return (ROOT / "web" / "reader.html").read_text(encoding="utf-8")
+@app.middleware("http")
+async def redirect_apex_to_reader(request, call_next):
+    # vanmach.bid / www.vanmach.bid -> trang đọc doc.vanmach.bid
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    if host in ("vanmach.bid", "www.vanmach.bid"):
+        from starlette.responses import RedirectResponse
+        return RedirectResponse(f"https://doc.vanmach.bid{request.url.path}", status_code=301)
+    return await call_next(request)
 
 
 @app.get("/v2", response_class=HTMLResponse)
@@ -377,6 +385,12 @@ def home_v2():
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page():
     return (ROOT / "web" / "admin" / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/sources")
+def list_sources():
+    from .sources import SUPPORTED_SOURCES
+    return SUPPORTED_SOURCES
 
 
 @app.get("/api/jobs")
@@ -499,6 +513,7 @@ def list_books():
                                                            & (Chapter.chapter_index == latest_idx.c.mx)))}
         return [{"id": b.id, "title": b.title or b.source_url, "url": b.source_url,
                  "domain": b.domain, "ongoing": b.ongoing,
+                 "author": b.author or "", "original_title": b.original_title or "",
                  "cover": f"/api/books/{b.id}/cover" if b.cover_path else None,
                  "cover_url": b.cover_url or None,
                  "last_checked_at": b.last_checked_at.isoformat() if b.last_checked_at else None,
@@ -611,6 +626,9 @@ async def refresh_cover(book_id: str):
         source_url = book.source_url
     result = await grab_cover(book_id, source_url, force=True)
     return result or {"cover": None, "cover_url": None}
+
+
+app.include_router(llm_router)
 
 
 @app.get("/api/config")

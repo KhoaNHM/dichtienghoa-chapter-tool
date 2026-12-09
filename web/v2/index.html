@@ -159,7 +159,7 @@ function tidy(b) {
   const m = t.match(/\s*[（(]([^)）]*[一-鿿][^)）]*)[)）]\s*/);
   const cn = m ? m[1] : (cjk(t).length > 2 && !/[a-zà-ỹ]/i.test(t) ? t : '');
   if (m) t = t.replace(m[0], ' ').trim();
-  return { ...b, title: t || b.title, cn };
+  return { ...b, title: t || b.title, cn: cn || b.original_title || '' };
 }
 async function books() { return BOOKS ??= (await api('/api/books')).map(tidy); }
 async function chapters(id) { return CHAPTERS[id] ??= await api(`/api/books/${id}/chapters`); }
@@ -292,6 +292,8 @@ async function viewBook(id) {
         <div style="flex:1 1 440px;display:flex;flex-direction:column;gap:16px">
           <div class="eyebrow">${b.ongoing ? 'Đang ra' : 'Hoàn thành'} · ${esc(b.domain)}</div>
           <h1 class="h-title" style="font-size:${b.title.length > 34 ? 38 : 54}px;line-height:1.2">${splitTitle(b.title)}</h1>
+          ${b.cn && b.cn !== b.title ? `<div lang="zh" style="font-family:'Noto Serif SC',serif;font-size:22px;line-height:1.5;color:var(--gold2)">${esc(b.cn)}</div>` : ''}
+          ${b.author ? `<div style="font-size:15px;color:var(--mut)">Tác giả: <span style="color:#fff;${cjk(b.author).length ? "font-family:'Noto Serif SC',serif;font-size:17px" : 'font-weight:600'}">${esc(b.author)}</span></div>` : ''}
           <div class="stats" style="display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.03);width:fit-content">
             ${[[chs.length,'chương gốc'],[viCount,'đã dịch VI'],[prog ? '#' + prog.ch.index : '—','đang đọc']].map(([v,l],i) => `<div style="padding:14px 24px;${i<2?'border-right:1px solid var(--line)':''}"><div style="font-family:var(--serif);font-size:24px;color:${i===2?'var(--gold2)':'#fff'}">${v}</div><div style="font-size:12px;color:var(--mut)">${l}</div></div>`).join('')}
           </div>

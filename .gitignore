@@ -4,3 +4,5 @@ __pycache__/
 data/
 output/
 .env
+graphify-out/
+site_export/

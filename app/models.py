@@ -19,6 +19,8 @@ class Book(Base):
     canonical_url: Mapped[str] = mapped_column(Text)
     domain: Mapped[str] = mapped_column(String(255))
     title: Mapped[str] = mapped_column(String(500), default="")
+    original_title: Mapped[str] = mapped_column(String(500), default="")
+    author: Mapped[str] = mapped_column(String(255), default="")
     cover_url: Mapped[str] = mapped_column(Text, default="")
     cover_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_language: Mapped[str] = mapped_column(String(32), default="auto")
