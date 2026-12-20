@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import unicodedata
 import html
 import os
 import re
@@ -10,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
@@ -30,6 +31,40 @@ BOT_RE = re.compile(
 def clean_title(t: str) -> str:
     """Bỏ hậu tố 'Đọc truyện dịch' mà nguồn gắn vào tên truyện."""
     return re.sub(r"\s*[-–|]\s*Đọc truyện dịch\s*$", "", t or "", flags=re.I).strip()
+
+
+def slugify(t: str) -> str:
+    t = clean_title(t).replace("đ", "d").replace("Đ", "D")
+    t = re.sub(r"[(（].*?[)）]", " ", t)  # bỏ phần tên gốc Hán trong ngoặc
+    t = "".join(c for c in unicodedata.normalize("NFD", t) if unicodedata.category(c) != "Mn")
+    t = re.sub(r"[^a-zA-Z0-9]+", "-", t).strip("-").lower()[:60].strip("-")
+    return t or "truyen"
+
+
+def book_path(book) -> str:
+    return f"/truyen/{slugify(book.title)}-{book.id}"
+
+
+def split_ref(ref: str) -> str:
+    m = re.search(r"([0-9a-f]{32})$", ref)
+    return m.group(1) if m else ref
+
+
+def book_blurb(db, book, count: int) -> str:
+    """Mô tả truyện: thể loại + đoạn mở đầu chương đầu đã dịch."""
+    title = clean_title(book.title)
+    first = db.scalar(select(Chapter).where(Chapter.book_id == book.id, Chapter.edit_status == "saved")
+                      .order_by(Chapter.chapter_index).limit(1))
+    excerpt = ""
+    if first and first.polished_path and Path(first.polished_path).is_file():
+        paras = [p.strip() for p in Path(first.polished_path).read_text(encoding="utf-8", errors="replace").splitlines() if p.strip()]
+        if paras and paras[0].lower().lstrip("# ").startswith(("chương", "chuong")) and len(paras[0]) < 160:
+            paras = paras[1:]
+        excerpt = " ".join(paras[:3])
+    title = re.sub(r"\s*[(（][^)）]*[一-鿿][^)）]*[)）]", "", title).strip()
+    genres = ", ".join(g.strip() for g in (book.genres or "").split(",") if g.strip() and not re.search(r"[一-鿿]", g))
+    head = f"Đọc truyện {title}" + (f" ({genres})" if genres else "") + f" bản dịch tiếng Việt, {count} chương."
+    return (head + " " + excerpt)[:300]
 
 
 def esc(s: str) -> str:
@@ -75,10 +110,13 @@ def sitemap():
     urls = [f"<url><loc>{SITE_URL}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>"]
     with SessionLocal() as db:
         for b in db.scalars(select(Book)):
-            urls.append(f"<url><loc>{SITE_URL}/truyen/{b.id}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>")
+            urls.append(f"<url><loc>{SITE_URL}{book_path(b)}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>")
+        paths = {b.id: book_path(b) for b in db.scalars(select(Book))}
         for cid, bid in db.execute(select(Chapter.id, Chapter.book_id).where(Chapter.edit_status == "saved")
                                    .order_by(Chapter.book_id, Chapter.chapter_index)):
-            urls.append(f"<url><loc>{SITE_URL}/truyen/{bid}/{cid}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>")
+            if bid not in paths:
+                continue
+            urls.append(f"<url><loc>{SITE_URL}{paths[bid]}/{cid}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>")
     xml = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
            + "\n".join(urls) + "\n</urlset>\n")
     return Response(xml, media_type="application/xml")
@@ -121,18 +159,22 @@ def _json(obj: dict) -> str:
 
 @router.get("/truyen/{book_id}", response_class=HTMLResponse)
 def book_page(book_id: str, request: Request):
+    ref = book_id
+    book_id = split_ref(ref)
     with SessionLocal() as db:
         book = db.get(Book, book_id)
         if not book:
             raise HTTPException(404, "Không tìm thấy truyện")
+        if ref != f"{slugify(book.title)}-{book.id}":
+            return RedirectResponse(book_path(book), status_code=301)
         chs = db.execute(select(Chapter.id, Chapter.chapter_index, Chapter.title).where(
             Chapter.book_id == book_id, Chapter.edit_status == "saved").order_by(Chapter.chapter_index)).all()
         title = clean_title(book.title) or "Truyện"
         author = book.author or ""
         cover = f"{SITE_URL}/api/books/{book.id}/cover" if book.cover_path else ""
-        desc = (f"Đọc truyện {title}" + (f" của {author}" if author else "") +
-                f" bản dịch tiếng Việt. Đã có {len(chs)} chương, cập nhật liên tục tại {SITE_NAME}.")
-        toc = "".join(f'<li><a href="/truyen/{book.id}/{c.id}">Chương {c.chapter_index}: {esc(c.title)}</a></li>' for c in chs)
+        desc = book_blurb(db, book, len(chs))
+        bp = book_path(book)
+        toc = "".join(f'<li><a href="{bp}/{c.id}">Chương {c.chapter_index}: {esc(c.title)}</a></li>' for c in chs)
         body = (f'<nav class="crumb"><a href="/">Trang chủ</a> › {esc(title)}</nav>'
                 + (f'<img class="cover" src="{esc(cover)}" alt="Bìa truyện {esc(title)}">' if cover else "")
                 + f'<h1>{esc(title)}</h1><div class="meta">'
@@ -143,18 +185,23 @@ def book_page(book_id: str, request: Request):
                 + f'<h2>Danh sách chương</h2><ul class="toc">{toc or "<li>Chưa có chương dịch.</li>"}</ul>')
         ld = _json({"@context": "https://schema.org", "@type": "Book", "name": title, "inLanguage": "vi",
                     **({"author": {"@type": "Person", "name": author}} if author else {}),
-                    **({"image": cover} if cover else {}), "url": f"{SITE_URL}/truyen/{book.id}"})
-        return page(f"{title} - Đọc truyện dịch | {SITE_NAME}", desc, f"/truyen/{book.id}", body,
+                    **({"image": cover} if cover else {}), "url": f"{SITE_URL}{bp}", "description": desc})
+        return page(f"{title} - Đọc truyện dịch | {SITE_NAME}", desc, bp, body,
                     image=cover, jsonld=ld, og_type="book")
 
 
 @router.get("/truyen/{book_id}/{chapter_id}", response_class=HTMLResponse)
 def chapter_page(book_id: str, chapter_id: str, request: Request):
+    ref = book_id
+    book_id = split_ref(ref)
     with SessionLocal() as db:
         ch = db.get(Chapter, chapter_id)
         book = db.get(Book, book_id)
         if not ch or not book or ch.book_id != book_id or not ch.polished_path or not Path(ch.polished_path).is_file():
             raise HTTPException(404, "Không tìm thấy chương")
+        bp = book_path(book)
+        if ref != bp.rsplit("/", 1)[1]:
+            return RedirectResponse(f"{bp}/{chapter_id}", status_code=301)
         text = Path(ch.polished_path).read_text(encoding="utf-8", errors="replace")
         nbr = {}
         for key, cmp, order in (("prev", Chapter.chapter_index < ch.chapter_index, Chapter.chapter_index.desc()),
@@ -169,15 +216,15 @@ def chapter_page(book_id: str, chapter_id: str, request: Request):
             paras = paras[1:]
         ctitle = f"Chương {ch.chapter_index}: {ch.title}" if ch.title and not ch.title.lower().startswith(("chương", "chuong")) else (ch.title or f"Chương {ch.chapter_index}")
         desc = " ".join(paras[:3])[:200] or f"Đọc {ctitle} - {btitle}"
-        pager = '<div class="pager">' + (f'<a href="/truyen/{book_id}/{nbr["prev"]}" rel="prev">← Chương trước</a>' if nbr["prev"] else "<span></span>") \
-            + f'<a href="/truyen/{book_id}">Mục lục</a>' \
-            + (f'<a href="/truyen/{book_id}/{nbr["next"]}" rel="next">Chương sau →</a>' if nbr["next"] else "<span></span>") + "</div>"
-        body = (f'<nav class="crumb"><a href="/">Trang chủ</a> › <a href="/truyen/{book_id}">{esc(btitle)}</a></nav>'
+        pager = '<div class="pager">' + (f'<a href="{bp}/{nbr["prev"]}" rel="prev">← Chương trước</a>' if nbr["prev"] else "<span></span>") \
+            + f'<a href="{bp}">Mục lục</a>' \
+            + (f'<a href="{bp}/{nbr["next"]}" rel="next">Chương sau →</a>' if nbr["next"] else "<span></span>") + "</div>"
+        body = (f'<nav class="crumb"><a href="/">Trang chủ</a> › <a href="{bp}">{esc(btitle)}</a></nav>'
                 f'<h1>{esc(ctitle)}</h1>{pager}<article>' + "".join(f"<p>{esc(p)}</p>" for p in paras) + f"</article>{pager}")
         ld = _json({"@context": "https://schema.org", "@type": "Chapter", "name": ctitle, "inLanguage": "vi",
-                    "isPartOf": {"@type": "Book", "name": btitle, "url": f"{SITE_URL}/truyen/{book_id}"},
-                    "position": ch.chapter_index, "url": f"{SITE_URL}/truyen/{book_id}/{chapter_id}"})
-        return page(f"{ctitle} - {btitle} | {SITE_NAME}", desc, f"/truyen/{book_id}/{chapter_id}", body,
+                    "isPartOf": {"@type": "Book", "name": btitle, "url": f"{SITE_URL}{bp}"},
+                    "position": ch.chapter_index, "url": f"{SITE_URL}{bp}/{chapter_id}"})
+        return page(f"{ctitle} - {btitle} | {SITE_NAME}", desc, f"{bp}/{chapter_id}", body,
                     image=cover, jsonld=ld)
 
 
@@ -221,7 +268,7 @@ def analytics(days: int = 30):
         for path, n in top_raw:
             parts = [x for x in path.strip("/").split("/") if x]
             label = "Trang chủ" if not parts or parts == ["v2"] else path
-            bid = parts[1] if parts and parts[0] in ("book", "truyen", "read") and len(parts) > 1 else None
+            bid = split_ref(parts[1]) if parts and parts[0] in ("book", "truyen", "read") and len(parts) > 1 else None
             if bid in books:
                 label = ("Đọc chương · " if parts[0] == "read" or len(parts) > 2 else "Truyện · ") + (books[bid] or bid)
             top.append({"path": path, "label": label, "views": n})
