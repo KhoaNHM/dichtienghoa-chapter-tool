@@ -29,6 +29,7 @@ from .db import DATA, Base, SessionLocal, engine
 from .editing import apply_glossary, polish, read_api_config, translate_title, write_api_config
 from .llm_monitor import router as llm_router
 from .models import Book, Chapter, Job, Watch, utcnow
+from . import seo
 
 ROOT = Path(__file__).resolve().parent.parent
 scheduler = AsyncIOScheduler(timezone="UTC")
@@ -433,6 +434,23 @@ async def redirect_apex_to_reader(request, call_next):
             return HTMLResponse((ROOT / "web" / "landing.html").read_text(encoding="utf-8"))
         return RedirectResponse(f"https://doc.vanmach.bid{request.url.path}", status_code=301)
     return await call_next(request)
+
+
+@app.middleware("http")
+async def track_and_robots(request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith(("/admin", "/api/")):
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    elif request.method == "GET" and response.status_code == 200:
+        # Trang render sẵn (/truyen/...) luôn đếm; trang SPA (/, /v2) do beacon JS đếm, chỉ ghi bot ở đây.
+        is_bot = bool(seo.bot_name(request.headers.get("user-agent", "")))
+        if path.startswith("/truyen/") or (is_bot and path in ("/", "/v2")):
+            try:
+                await asyncio.to_thread(seo.record_visit, request, path, request.headers.get("referer", ""))
+            except Exception:
+                logger.exception("record_visit failed")
+    return response
 
 
 @app.get("/v2", response_class=HTMLResponse)
@@ -1051,6 +1069,7 @@ async def refresh_cover(book_id: str):
 
 
 app.include_router(llm_router)
+app.include_router(seo.router)
 
 
 @app.get("/api/config")

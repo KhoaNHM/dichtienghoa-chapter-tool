@@ -73,3 +73,15 @@ class Watch(Base):
     cadence_hours: Mapped[int] = mapped_column(Integer, default=24)
     last_new_count: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str] = mapped_column(Text, default="")
+
+
+class Visit(Base):
+    """Một lượt xem trang (đã ẩn danh: không lưu IP thô, chỉ băm theo ngày)."""
+    __tablename__ = "visits"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD (UTC)
+    path: Mapped[str] = mapped_column(String(300), index=True)
+    visitor: Mapped[str] = mapped_column(String(16), default="")
+    bot: Mapped[str] = mapped_column(String(40), default="")  # rỗng = người; còn lại = tên bot
+    ref: Mapped[str] = mapped_column(String(120), default="")  # host nguồn giới thiệu

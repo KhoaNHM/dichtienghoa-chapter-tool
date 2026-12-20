@@ -3,7 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Văn Mạch</title>
+<title>Văn Mạch - Đọc truyện dịch Hán–Việt online</title>
+<meta name="description" content="Văn Mạch: đọc truyện tiên hiệp, huyền huyễn dịch tiếng Việt, giữ nguyên văn phong Hán–Việt, cập nhật chương mới liên tục.">
+<link rel="canonical" href="https://doc.vanmach.bid/">
+<meta name="robots" content="index,follow">
+<meta property="og:site_name" content="Văn Mạch"><meta property="og:type" content="website">
+<meta property="og:title" content="Văn Mạch - Đọc truyện dịch Hán–Việt online">
+<meta property="og:description" content="Đọc truyện tiên hiệp, huyền huyễn dịch tiếng Việt, cập nhật chương mới liên tục.">
+<meta property="og:url" content="https://doc.vanmach.bid/"><meta property="og:locale" content="vi_VN">
+<meta name="theme-color" content="#0b0c10">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Văn Mạch","url":"https://doc.vanmach.bid/","inLanguage":"vi"}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Noto+Serif:ital,wght@0,400;0,600;0,700;0,800;1,600&family=Noto+Serif+SC&family=Ma+Shan+Zheng&display=swap">
 <style>
@@ -144,7 +153,7 @@ h2.sec{margin:0;font-family:var(--serif);font-size:28px;color:#fff;font-weight:7
 <script>
 const $app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const api = p => fetch(p).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+const api = p => fetch(p, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
 const store = {
   get(k, d) { try { const v = localStorage.getItem('vm2:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { localStorage.setItem('vm2:' + k, JSON.stringify(v)); }
@@ -203,7 +212,7 @@ function header(active) {
     <label class="search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#a9a7b8" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" placeholder="Tìm truyện…" aria-label="Tìm truyện" value="${esc(state.q)}"></label></header>`;
 }
-const state = { q: '', filter: 'all', tab: 'toc', range: null, dual: store.get('dual', false) };
+const state = { q: '', filter: 'all', genre: '', tab: 'toc', range: null, dual: store.get('dual', false) };
 
 /* ---------- HOME ---------- */
 async function viewHome() {
@@ -223,6 +232,8 @@ async function viewHome() {
   const updated = [...uniq].sort((a, b) => ts(b) - ts(a)).slice(0, 8);
   if (state.filter === 'ongoing') list = list.filter(b => b.ongoing);
   if (state.filter === 'done') list = list.filter(b => !b.ongoing);
+  const genres = [...new Set(uniq.flatMap(b => b.genres || []))].sort((a, b) => a.localeCompare(b, 'vi'));
+  if (state.genre) list = list.filter(b => (b.genres || []).includes(state.genre));
   const nextCh = prog ? prog.ch : (featChs.find(isVI) || featChs[0]);
   $app.innerHTML = `
   <section class="hero">
@@ -235,6 +246,7 @@ async function viewHome() {
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           <span class="chip g">${feat.ongoing ? 'Đang ra' : 'Hoàn thành'}</span>
           <span class="chip">${feat.chapter_count} chương</span>
+          ${(feat.genres || []).map(g => `<span class="chip g">${esc(g)}</span>`).join('')}
           ${feat.cn ? `<span class="chip">${esc(feat.cn)}</span>` : ''}<span class="chip">${esc(feat.domain)}</span></div>
         <div style="display:flex;align-items:center;gap:24px;flex-wrap:wrap;margin-top:8px">
           ${nextCh ? `<a class="btn-gold" href="#/read/${feat.id}/${nextCh.id}">${prog ? 'Đọc tiếp' : 'Bắt đầu đọc'} · ${esc(chName(nextCh)).slice(0, 40)} <span aria-hidden="true">→</span></a>` : ''}
@@ -260,14 +272,16 @@ async function viewHome() {
     <section style="display:flex;flex-direction:column;gap:20px">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><h2 class="sec">${q ? 'Kết quả tìm kiếm' : 'Tất cả truyện'} <span style="font-family:var(--sans);font-size:15px;color:var(--mut);font-weight:400">${list.length}</span></h2>
         <div class="seg">${[['all','Tất cả'],['ongoing','Đang ra'],['done','Hoàn thành']].map(([k,l]) => `<button data-f="${k}" class="${state.filter===k?'on':''}">${l}</button>`).join('')}</div></div>
+      ${genres.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px">${['', ...genres].map(g => `<button data-g="${esc(g)}" class="chip${state.genre===g?' g':''}" style="background:${state.genre===g?'rgba(232,195,114,.12)':'transparent'};font:inherit;font-size:13px;cursor:pointer;min-height:34px">${g ? esc(g) : 'Mọi thể loại'}</button>`).join('')}</div>` : ''}
       ${list.length ? `<div class="grid">${list.map(b => `<a href="#/book/${b.id}" style="display:flex;flex-direction:column;gap:12px;color:var(--fg)">${coverHTML(b)}
-        <div><div class="bt" style="font-weight:600;font-size:15px;line-height:1.4">${esc(b.title)}</div><div style="font-size:13px;color:var(--mut);margin-top:3px">${b.vi_count ? `${b.vi_count}/${b.chapter_count} chương VI` : `${b.chapter_count} chương`}</div></div></a>`).join('')}</div>`
+        <div><div class="bt" style="font-weight:600;font-size:15px;line-height:1.4">${esc(b.title)}</div><div style="font-size:13px;color:var(--mut);margin-top:3px">${b.genres?.length ? esc(b.genres[0]) + ' · ' : ''}${b.vi_count ? `${b.vi_count}/${b.chapter_count} chương VI` : `${b.chapter_count} chương`}</div></div></a>`).join('')}</div>`
         : `<div class="empty">Không tìm thấy truyện phù hợp.</div>`}
     </section>
   </main>`;
   const qi = document.getElementById('q');
   qi.oninput = () => { state.q = qi.value; const p = qi.selectionStart; viewHome().then(() => { const n = document.getElementById('q'); n.focus(); n.setSelectionRange(p, p); }); };
   document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { state.filter = b.dataset.f; viewHome(); });
+  document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { state.genre = b.dataset.g; viewHome(); });
 }
 
 /* ---------- BOOK ---------- */
@@ -294,6 +308,7 @@ async function viewBook(id) {
           <h1 class="h-title" style="font-size:${b.title.length > 34 ? 38 : 54}px;line-height:1.2">${splitTitle(b.title)}</h1>
           ${b.cn && b.cn !== b.title ? `<div lang="zh" style="font-family:'Noto Serif SC',serif;font-size:22px;line-height:1.5;color:var(--gold2)">${esc(b.cn)}</div>` : ''}
           ${b.author ? `<div style="font-size:15px;color:var(--mut)">Tác giả: <span style="color:#fff;${cjk(b.author).length ? "font-family:'Noto Serif SC',serif;font-size:17px" : 'font-weight:600'}">${esc(b.author)}</span></div>` : ''}
+          ${b.genres?.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px">${b.genres.map(g => `<span class="chip g">${esc(g)}</span>`).join('')}</div>` : ''}
           <div class="stats" style="display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.03);width:fit-content">
             ${[[chs.length,'chương gốc'],[viCount,'đã dịch VI'],[prog ? '#' + prog.ch.index : '—','đang đọc']].map(([v,l],i) => `<div style="padding:14px 24px;${i<2?'border-right:1px solid var(--line)':''}"><div style="font-family:var(--serif);font-size:24px;color:${i===2?'var(--gold2)':'#fff'}">${v}</div><div style="font-size:12px;color:var(--mut)">${l}</div></div>`).join('')}
           </div>
@@ -332,12 +347,14 @@ async function viewBook(id) {
 
 /* ---------- READER ---------- */
 async function fetchText(bid, cid, kind) {
-  const r = await fetch(`/api/books/${bid}/chapters/${cid}/${kind}`);
+  const r = await fetch(`/api/books/${bid}/chapters/${cid}/${kind}?t=${Date.now()}`, { cache: 'no-store' });
   return r.ok ? r.text() : null;
 }
 const paras = t => String(t || '').split(/\r?\n+/).map(s => s.trim()).filter(Boolean);
 
 async function viewRead(bid, cid) {
+  // Luôn lấy lại danh sách truyện/chương từ server khi mở chương: tránh dùng bản cũ trong bộ nhớ.
+  BOOKS = null; delete CHAPTERS[bid];
   const all = await books();
   const b = all.find(x => x.id === bid);
   const chs = await chapters(bid);
@@ -400,6 +417,15 @@ addEventListener('scroll', () => {
   p.style.width = (h > 0 ? scrollY / h * 100 : 100) + '%';
 }, { passive: true });
 
+/* ---------- THỐNG KÊ LƯỢT XEM ---------- */
+let lastTracked = '';
+function track() {
+  const p = '/' + location.hash.replace(/^#\/?/, '');
+  if (p === lastTracked) return; lastTracked = p;
+  try { fetch('/api/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+    body: JSON.stringify({ path: p, ref: document.referrer }) }); } catch (e) {}
+}
+
 /* ---------- ROUTER ---------- */
 async function route() {
   readerNav = null;
@@ -408,7 +434,8 @@ async function route() {
     if (a === 'book' && b) await viewBook(b);
     else if (a === 'read' && b && c) await viewRead(b, c);
     else await viewHome();
-    document.title = 'Văn Mạch';
+    document.title = a === 'read' || a === 'book' ? (document.querySelector('h1')?.textContent || 'Văn Mạch') + ' | Văn Mạch' : 'Văn Mạch - Đọc truyện dịch Hán–Việt online';
+    track();
   } catch (err) {
     $app.innerHTML = `<div class="wrap empty">Lỗi tải dữ liệu: ${esc(err.message)}. <a href="#/">Thử lại</a></div>`;
   }
