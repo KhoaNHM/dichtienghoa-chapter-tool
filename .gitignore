@@ -8,3 +8,10 @@ graphify-out/
 site_export/
 truyen_CN_ThonThienYeuDe/
 truyen_VI_ThonThienYeuDe/
+
+# Noi dung truyen (nang, co the dinh ban quyen) + log/file tam
+truyen_CN_*/
+truyen_VI_*/
+*.log
+*.tmp
+x_check.txt
