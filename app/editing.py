@@ -108,11 +108,53 @@ def _apply_replacements(text: str, replace: dict[str, str]) -> str:
     return text
 
 
+
+_ROOT = Path(__file__).resolve().parent.parent
+_API_CFG = _ROOT / "data" / "fpt_api.txt"  # 3 dòng: base_url, model, key (gitignored)
+
+
+def read_api_config() -> dict:
+    try:
+        lines = [x.strip() for x in _API_CFG.read_text(encoding="utf-8").splitlines()]
+    except OSError:
+        lines = []
+    lines += [""] * (3 - len(lines))
+    return {"base_url": lines[0], "model": lines[1], "key": lines[2]}
+
+
+def write_api_config(base_url: str, model: str, key: str | None) -> None:
+    """key=None/'' giữ nguyên key cũ (giao diện không bao giờ nhận lại key)."""
+    old = read_api_config()
+    _API_CFG.parent.mkdir(parents=True, exist_ok=True)
+    _API_CFG.write_text("\n".join([base_url.strip() or old["base_url"], model.strip() or old["model"],
+                                   (key or "").strip() or old["key"]]) + "\n", encoding="utf-8")
+
+
+def _book_glossary(book_id: str) -> str:
+    """Bảng tên riêng của riêng từng truyện: data/books/<id>/glossary.txt, mỗi dòng 'Gốc=Dịch'."""
+    if not book_id:
+        return ""
+    try:
+        txt = (_ROOT / "data" / "books" / book_id / "glossary.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return ("\nTÊN RIÊNG & THUẬT NGỮ của truyện này — BẮT BUỘC dịch đúng như sau:\n" + txt[:8000]) if txt else ""
+
+
+def has_cjk(text: str) -> bool:
+    return bool(_CJK_RE.search(text))
+
+
 def _resolve(provider: str, model: str) -> tuple[str, str, str]:
     if provider == "local":
         base_url = os.environ.get("LOCAL_AI_BASE_URL", "http://127.0.0.1:11434/v1")
         api_key = os.environ.get("LOCAL_AI_API_KEY", "local")
         model = model or os.environ.get("LOCAL_AI_MODEL", "qwen2.5:7b-instruct")
+    elif provider == "fpt":
+        cfg = read_api_config()
+        if not cfg["key"] or not cfg["base_url"]:
+            raise ValueError("Chưa cấu hình API (địa chỉ + key). Vào ô 'Cấu hình API' để nhập.")
+        base_url, api_key, model = cfg["base_url"], cfg["key"], cfg["model"] or model
     elif provider == "cloud":
         base_url = os.environ.get("CLOUD_AI_BASE_URL", "https://api.openai.com/v1")
         api_key = os.environ.get("OPENAI_API_KEY", "")
@@ -180,12 +222,12 @@ def _edit_chunk(client: OpenAI, model: str, system: str, chunk: str, user: str,
 
 
 def polish(text: str, title: str, provider: str = "local", model: str = "qwen2.5:7b-instruct",
-           target_language: str = "Vietnamese") -> str:
+           target_language: str = "Vietnamese", book_id: str = "") -> str:
     base_url, api_key, model = _resolve(provider, model)
     # The OpenAI client is thread-safe (one underlying connection pool), so threads share it.
     client = OpenAI(base_url=base_url, api_key=api_key, timeout=180)
     replace, hint_block = _load_glossary()
-    system = SYSTEM_PROMPT.format(lang=target_language, glossary=hint_block)
+    system = SYSTEM_PROMPT.format(lang=target_language, glossary=hint_block + _book_glossary(book_id))
     chunks = _chunk(text, CHUNK_CHARS)
     total = len(chunks)
 
@@ -197,6 +239,14 @@ def polish(text: str, title: str, provider: str = "local", model: str = "qwen2.5
         # Without this anchor qwen2.5 often "restores" some chunks to Chinese hanzi instead of
         # translating; the CJK guard in _edit_chunk then rejects and re-rolls as a safety net.
         part = f" (phần {index + 1}/{total} của chương)" if total > 1 else ""
+        if has_cjk(chunk):  # nguồn tiếng Trung: dịch thẳng, bỏ watermark/quảng cáo của trang
+            user = (
+                f"Dịch đoạn truyện tiếng Trung sau sang tiếng Việt{part}: mượt, tự nhiên, giữ nguyên toàn bộ "
+                f"tình tiết, lời thoại và thứ tự đoạn (mỗi đoạn gốc = một đoạn dịch, cách nhau một dòng trống). "
+                f"Bỏ các dòng quảng cáo/watermark của trang web (tên trang, 'bản quyền', 'ghi nhớ tên miền'…). "
+                f"Chỉ xuất bản dịch:\n\n{chunk}"
+            )
+            return _edit_chunk(client, model, system, chunk, user, index, total)
         user = (
             f"Đoạn truyện sau đang ở dạng Hán Việt thô do máy dịch{part}. "
             f"Hãy VIẾT LẠI thành tiếng Việt hiện đại, mượt và tự nhiên, giữ nguyên toàn bộ "
@@ -212,3 +262,22 @@ def polish(text: str, title: str, provider: str = "local", model: str = "qwen2.5
     with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, total)) as pool:
         outputs = list(pool.map(_run, range(total)))
     return _apply_replacements("\n\n".join(outputs).strip(), replace)
+
+
+def translate_title(title: str, provider: str, model: str, book_id: str = "") -> str:
+    """Tiêu đề chương tiếng Trung -> 'Chương N: Tên' tiếng Việt. Không có chữ Hán thì giữ nguyên."""
+    if not has_cjk(title):
+        return title
+    base_url, api_key, model = _resolve(provider, model)
+    client = OpenAI(base_url=base_url, api_key=api_key, timeout=120)
+    system = ("Dịch tiêu đề chương truyện mạng sang tiếng Việt, dạng 'Chương N: Tên chương' (N là số chương, "
+              "viết số Ả Rập). Chỉ xuất tiêu đề, không giải thích." + _book_glossary(book_id))
+    for _ in range(3):
+        out = _THINK_RE.sub("", client.chat.completions.create(
+            model=model, temperature=0.2,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": title}],
+        ).choices[0].message.content or "").strip().splitlines()[0:1]
+        out = (out[0] if out else "").strip().strip('"')
+        if out and not has_cjk(out):
+            return out
+    return title

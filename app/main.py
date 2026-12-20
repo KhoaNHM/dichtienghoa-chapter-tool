@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import shutil
+import subprocess
 import json
 import os
 import uuid
@@ -18,13 +20,13 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, HttpUrl
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 
 from .browser import VerificationTimeout, session as browser_session
 from .crawler import (canonical, discover, download_image, extract_book_meta, extract_cover, fetch_chapter,
                       fetch_page, validate_public_url)
 from .db import DATA, Base, SessionLocal, engine
-from .editing import apply_glossary, polish
+from .editing import apply_glossary, polish, read_api_config, translate_title, write_api_config
 from .llm_monitor import router as llm_router
 from .models import Book, Chapter, Job, Watch, utcnow
 
@@ -52,7 +54,8 @@ def configure_logging() -> None:
 def ensure_schema() -> None:
     """Add columns introduced after a DB was first created (SQLite has no auto-migrate)."""
     wanted = {"cover_url": "TEXT DEFAULT ''", "cover_path": "TEXT",
-              "original_title": "TEXT DEFAULT ''", "author": "TEXT DEFAULT ''"}
+              "original_title": "TEXT DEFAULT ''", "author": "TEXT DEFAULT ''",
+              "genres": "TEXT DEFAULT ''"}
     with engine.begin() as conn:
         have = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(books)").fetchall()}
         for col, decl in wanted.items():
@@ -85,8 +88,9 @@ class ScanRequest(BaseModel):
 
 class EditRequest(BaseModel):
     chapter_ids: list[str]
-    provider: str = "local"
-    model: str = "qwen2.5:7b-instruct"
+    provider: str = "fpt"  # "fpt" = API đã cấu hình; "claude" = xếp hàng chờ Claude dịch
+    model: str = ""
+    review: bool = False  # dịch bằng API xong thì xếp hàng cho Claude biên tập
     target_language: str = "Vietnamese"
 
 
@@ -142,6 +146,7 @@ async def grab_cover(book_id: str, source_url: str, report=None, force: bool = F
         if book:
             book.author = meta["author"] or book.author
             book.original_title = meta["original_title"] or book.original_title
+            book.genres = meta["genres"] or book.genres
             db.commit()
     cover_url = extract_cover(html, final_url)
     if not cover_url:
@@ -180,6 +185,12 @@ async def run_scan(job_id: str, book_id: str, ongoing: bool = True) -> None:
         book = db.get(Book, book_id)
         if not job or not book:
             return
+        if "dichtienghoa" in (book.domain or ""):
+            job.status = "failed"
+            job.stop_reason = "source_disabled"
+            job.current = "Nguồn dichtienghoa đã tắt, không crawl."
+            db.commit()
+            return
         job.status = "running"
         job.current = "Đang tìm danh sách chương…"
         db.commit()
@@ -205,7 +216,13 @@ async def run_scan(job_id: str, book_id: str, ongoing: bool = True) -> None:
         if title and not book.title:
             book.title = title[:500]
         existing = set(db.scalars(select(Chapter.canonical_url).where(Chapter.book_id == book_id)).all())
-        new_links = [link for link in links if link.url not in existing]
+        # Chương đăng bằng script có canonical dạng local://… nên không khớp URL nguồn;
+        # coi chương đã có nếu trùng số chương, kẻo quét lại sẽ tải lại từ đầu.
+        local_idx = {i for (i,) in db.execute(select(Chapter.chapter_index).where(
+            Chapter.book_id == book_id, Chapter.canonical_url.like("local://%")))}
+        new_links = [link for link in links
+                     if link.url not in existing
+                     and not (link.chapter_index and link.chapter_index in local_idx)]
         job = db.get(Job, job_id)
         job.total = len(new_links)
         job.current = f"Đã tìm {len(links)} link chương; đang tải bản gốc…"
@@ -281,13 +298,33 @@ async def run_scan(job_id: str, book_id: str, ongoing: bool = True) -> None:
         db.commit()
 
 
-async def run_edit(job_id: str, book_id: str, chapter_ids: list[str], provider: str, model: str, target: str) -> None:
+CLAUDE_QUEUE = DATA / "claude_queue.json"
+_QUOTA_WORDS = ("quota", "insufficient", "balance", "402", "billing", "exceeded", "hết hạn mức", "credit")
+
+
+def _queue_load() -> list[dict]:
+    try:
+        return json.loads(CLAUDE_QUEUE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def _queue_add(items: list[dict]) -> None:
+    q = _queue_load()
+    have = {x["chapter_id"] for x in q}
+    q += [x for x in items if x["chapter_id"] not in have]
+    CLAUDE_QUEUE.write_text(json.dumps(q, ensure_ascii=False), encoding="utf-8")
+
+
+async def run_edit(job_id: str, book_id: str, chapter_ids: list[str], provider: str, model: str, target: str,
+                   review: bool = False) -> None:
     with SessionLocal() as db:
         job = db.get(Job, job_id)
         job.status = "running"
         job.total = len(chapter_ids)
         db.commit()
     errors = []
+    done_ids: list[str] = []
     for chapter_id in chapter_ids:
         with SessionLocal() as db:
             chapter = db.get(Chapter, chapter_id)
@@ -309,7 +346,9 @@ async def run_edit(job_id: str, book_id: str, chapter_ids: list[str], provider: 
             body = rest
         try:
             # Keep calls off the event loop; local inference can take minutes.
-            edited = await asyncio.to_thread(polish, body, title, provider, model, target)
+            edited = await asyncio.to_thread(polish, body, title, provider, model, target, book_id)
+            if provider == "fpt":
+                title = await asyncio.to_thread(translate_title, title, provider, model, book_id)
             # The title bypasses the model (it is prepended, not translated), so run it through
             # the glossary too — otherwise fixed terms stay raw in the title. [[glossary]]
             clean_title = apply_glossary(title)
@@ -324,7 +363,19 @@ async def run_edit(job_id: str, book_id: str, chapter_ids: list[str], provider: 
                 job = db.get(Job, job_id)
                 job.completed += 1
                 db.commit()
+            done_ids.append(chapter_id)
         except Exception as exc:
+            if provider == "fpt" and any(w in str(exc).lower() for w in _QUOTA_WORDS):
+                # API hết hạn mức: chuyển phần còn lại sang hàng chờ Claude, không đánh dấu lỗi.
+                rest = chapter_ids[chapter_ids.index(chapter_id):]
+                _queue_add([{"chapter_id": c, "job_id": job_id} for c in rest])
+                with SessionLocal() as db:
+                    db.get(Chapter, chapter_id).edit_status = "pending"
+                    job = db.get(Job, job_id)
+                    job.status = "waiting_claude"
+                    job.current = f"API hết hạn mức — {len(rest)} chương chuyển sang hàng chờ Claude"
+                    db.commit()
+                return
             errors.append({"chapter_id": chapter_id, "title": title, "error": str(exc)})
             with SessionLocal() as db:
                 db.get(Chapter, chapter_id).edit_status = "failed"
@@ -337,6 +388,11 @@ async def run_edit(job_id: str, book_id: str, chapter_ids: list[str], provider: 
         job.status = "partial" if errors else "completed"
         job.errors_json = json.dumps(errors, ensure_ascii=False)
         db.commit()
+        if review and done_ids:
+            rj = create_job(db, book_id, "edit", len(done_ids))
+            rj.status, rj.current = "waiting_claude", "Chờ Claude biên tập bản dịch API"
+            db.commit()
+            _queue_add([{"chapter_id": c, "job_id": rj.id, "kind": "review"} for c in done_ids])
 
 
 async def daily_check() -> None:
@@ -372,6 +428,9 @@ async def redirect_apex_to_reader(request, call_next):
     host = (request.headers.get("host") or "").split(":")[0].lower()
     if host in ("vanmach.bid", "www.vanmach.bid"):
         from starlette.responses import RedirectResponse
+        if request.url.path in ("/", "/index.html"):
+            # Trang chủ apex = trang giới thiệu sản phẩm.
+            return HTMLResponse((ROOT / "web" / "landing.html").read_text(encoding="utf-8"))
         return RedirectResponse(f"https://doc.vanmach.bid{request.url.path}", status_code=301)
     return await call_next(request)
 
@@ -514,6 +573,7 @@ def list_books():
         return [{"id": b.id, "title": b.title or b.source_url, "url": b.source_url,
                  "domain": b.domain, "ongoing": b.ongoing,
                  "author": b.author or "", "original_title": b.original_title or "",
+                 "genres": [g.strip() for g in (b.genres or "").split(",") if g.strip()],
                  "cover": f"/api/books/{b.id}/cover" if b.cover_path else None,
                  "cover_url": b.cover_url or None,
                  "last_checked_at": b.last_checked_at.isoformat() if b.last_checked_at else None,
@@ -521,6 +581,112 @@ def list_books():
                  "chapter_count": len(b.chapters),
                  "vi_count": vi_count.get(b.id, 0),
                  "latest_vi": latest.get(b.id)} for b in books]
+
+
+@app.get("/api/search")
+def search(q: str = "", limit: int = 20):
+    # Tìm truyện (tên, tên gốc, tác giả, nguồn) và chương (tiêu đề, hoặc số chương nếu q là số).
+    term = q.strip()[:200]
+    limit = max(1, min(limit, 100))
+    if not term:
+        return {"books": [], "chapters": []}
+    like = "%" + term.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    with SessionLocal() as db:
+        books = db.scalars(select(Book).where(or_(
+            func.lower(Book.title).like(like, escape="\\"),
+            func.lower(Book.original_title).like(like, escape="\\"),
+            func.lower(Book.author).like(like, escape="\\"),
+            func.lower(Book.domain).like(like, escape="\\"))).order_by(Book.created_at.desc()).limit(limit)).all()
+        conds = [func.lower(Chapter.title).like(like, escape="\\")]
+        if term.isdigit():
+            conds.append(Chapter.chapter_index == int(term))
+        rows = db.execute(select(Chapter, Book.title).join(Book, Chapter.book_id == Book.id)
+                          .where(or_(*conds)).order_by(Book.created_at.desc(), Chapter.chapter_index)
+                          .limit(limit)).all()
+        return {
+            "books": [{"id": b.id, "title": b.title or b.source_url, "domain": b.domain,
+                       "author": b.author or "", "cover": f"/api/books/{b.id}/cover" if b.cover_path else None}
+                      for b in books],
+            "chapters": [{"id": c.id, "book_id": c.book_id, "book_title": bt or "", "index": c.chapter_index,
+                          "title": c.title, "raw_status": c.raw_status, "edit_status": c.edit_status}
+                         for c, bt in rows],
+        }
+
+
+_WEB_CACHE: dict[str, tuple[float, list]] = {}
+
+
+@app.get("/api/web-search")
+def web_search(q: str = ""):
+    # Tìm trên internet qua DuckDuckGo (HTML, không cần API key). Kết quả được cache 10 phút.
+    import re
+    import time
+    import html as htmlmod
+    import urllib.parse
+    import urllib.request
+
+    term = q.strip()[:200]
+    if not term:
+        return {"results": []}
+    hit = _WEB_CACHE.get(term)
+    if hit and time.time() - hit[0] < 600:
+        return {"results": hit[1]}
+    strip = lambda s: htmlmod.unescape(re.sub(r"<[^>]+>", "", s)).strip()
+    brave_key = os.environ.get("BRAVE_SEARCH_API_KEY", "").strip()
+    if brave_key:
+        # Brave Search API (có key, ổn định). Đặt biến môi trường BRAVE_SEARCH_API_KEY để bật.
+        url = "https://api.search.brave.com/res/v1/web/search?" + urllib.parse.urlencode({"q": term, "count": 15})
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "X-Subscription-Token": brave_key})
+        try:
+            with urllib.request.urlopen(req, timeout=12) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+        except Exception as exc:
+            raise HTTPException(502, f"Tìm trên internet lỗi (Brave): {exc}") from exc
+        results = []
+        for it in (data.get("web") or {}).get("results", [])[:15]:
+            href = it.get("url", "")
+            if not re.match(r"^https?://", href):
+                continue
+            results.append({"title": strip(it.get("title", "")) or href, "url": href,
+                            "domain": urllib.parse.urlparse(href).netloc.removeprefix("www."),
+                            "snippet": strip(it.get("description", ""))})
+        _WEB_CACHE[term] = (time.time(), results)
+        return {"results": results}
+
+    # Không có key: DuckDuckGo HTML. DDG hay trả trang thử thách bot cho truy vấn từ Python.
+    url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": term, "kl": "vn-vi"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            page = r.read().decode("utf-8", "replace")
+    except Exception as exc:
+        raise HTTPException(502, f"Không tìm được trên internet: {exc}") from exc
+    if "result__a" not in page and "Unfortunately, bots" in page:
+        raise HTTPException(502, "DuckDuckGo chặn truy vấn này (thử thách bot). Hãy đặt BRAVE_SEARCH_API_KEY để tìm ổn định.")
+
+    anchors = re.findall(r'<a\b[^>]*class="[^"]*result__a[^"]*"[^>]*>', page)
+    titles = re.findall(r'<a\b[^>]*class="[^"]*result__a[^"]*"[^>]*>(.*?)</a>', page, re.S)
+    snippets = re.findall(r'class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>', page, re.S)
+    results = []
+    for i, tag in enumerate(anchors):
+        m = re.search(r'href="([^"]+)"', tag)
+        if not m:
+            continue
+        href = htmlmod.unescape(m.group(1))
+        if href.startswith("//"):
+            href = "https:" + href
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+        if "uddg" in qs:
+            href = qs["uddg"][0]
+        if not re.match(r"^https?://", href):
+            continue
+        results.append({"title": strip(titles[i]) if i < len(titles) else href, "url": href,
+                        "domain": urllib.parse.urlparse(href).netloc.removeprefix("www."),
+                        "snippet": strip(snippets[i]) if i < len(snippets) else ""})
+        if len(results) >= 15:
+            break
+    _WEB_CACHE[term] = (time.time(), results)
+    return {"results": results}
 
 
 @app.get("/api/books/{book_id}/chapters")
@@ -533,8 +699,8 @@ def list_chapters(book_id: str):
 
 @app.post("/api/books/{book_id}/edit")
 async def edit(book_id: str, req: EditRequest):
-    if req.provider not in {"local", "cloud"}:
-        raise HTTPException(400, "Provider phải là local hoặc cloud")
+    if req.provider not in {"fpt", "claude"}:
+        raise HTTPException(400, "Nguồn dịch phải là fpt hoặc claude")
     with SessionLocal() as db:
         book = db.get(Book, book_id)
         if not book:
@@ -544,18 +710,270 @@ async def edit(book_id: str, req: EditRequest):
         if not valid:
             raise HTTPException(400, "Chưa có bản gốc đã tải để biên tập")
         job = create_job(db, book_id, "edit", len(valid))
-    add_task(run_edit(job.id, book_id, list(valid), req.provider, req.model, req.target_language))
+        if req.provider == "claude":
+            job.status = "waiting_claude"
+            job.current = "Chờ Claude dịch — nhắn Claude: «dịch hàng chờ»"
+            db.commit()
+            _queue_add([{"chapter_id": c, "job_id": job.id} for c in valid])
+            return {"job_id": job.id, "queued_for_claude": len(valid)}
+    add_task(run_edit(job.id, book_id, list(valid), req.provider, req.model, req.target_language, req.review))
     return {"job_id": job.id}
+
+
+class ApiConfigRequest(BaseModel):
+    base_url: str = ""
+    model: str = ""
+    key: str = ""  # để trống = giữ key cũ
+
+
+@app.get("/api/ai-config")
+def get_ai_config():
+    c = read_api_config()  # không bao giờ trả key ra ngoài
+    return {"base_url": c["base_url"], "model": c["model"], "key_set": bool(c["key"]),
+            "key_hint": ("…" + c["key"][-4:]) if len(c["key"]) > 8 else ""}
+
+
+@app.put("/api/ai-config")
+def put_ai_config(req: ApiConfigRequest):
+    if req.base_url and not req.base_url.startswith(("http://", "https://")):
+        raise HTTPException(400, "Địa chỉ API phải bắt đầu bằng http(s)://")
+    write_api_config(req.base_url, req.model, req.key)
+    return get_ai_config()
+
+
+@app.get("/api/claude-queue")
+def claude_queue():
+    out = []
+    with SessionLocal() as db:
+        for it in _queue_load():
+            ch = db.get(Chapter, it["chapter_id"])
+            kind = it.get("kind", "translate")
+            if ch and ch.raw_path and (kind == "review" or ch.edit_status != "saved"):
+                out.append({"chapter_id": ch.id, "book_id": ch.book_id, "index": ch.chapter_index, "kind": kind,
+                            "title": ch.title, "raw_path": ch.raw_path,
+                            "draft_path": ch.polished_path if kind == "review" else None,
+                            "glossary_path": str(DATA / "books" / ch.book_id / "glossary.txt")})
+    return out
+
+
+class EditedBody(BaseModel):
+    title: str = ""
+    text: str
+
+
+@app.put("/api/books/{book_id}/chapters/{chapter_id}/edited")
+def put_edited(book_id: str, chapter_id: str, req: EditedBody):
+    """Claude (hoặc người) nộp bản dịch của một chương: ghi file + đánh dấu đã dịch + cập nhật tiến độ job."""
+    with SessionLocal() as db:
+        ch = db.get(Chapter, chapter_id)
+        if not ch or ch.book_id != book_id:
+            raise HTTPException(404, "Không tìm thấy chương")
+        if not req.text.strip():
+            raise HTTPException(400, "Bản dịch rỗng")
+        path = DATA / "books" / book_id / "edited" / Path(ch.raw_path).name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():  # giữ bản nháp của API để so sánh
+            (path.parent / (path.stem + ".draft.txt")).write_bytes(path.read_bytes())
+        title = req.title.strip() or ch.title
+        path.write_text(f"{title}\n\n{req.text.strip()}\n", encoding="utf-8")
+        ch.title, ch.polished_path, ch.edit_status = title, str(path), "saved"
+        q = _queue_load()
+        mine = [x for x in q if x["chapter_id"] == chapter_id]
+        if mine:
+            CLAUDE_QUEUE.write_text(json.dumps([x for x in q if x["chapter_id"] != chapter_id], ensure_ascii=False), encoding="utf-8")
+            job = db.get(Job, mine[0].get("job_id"))
+            if job:
+                job.completed += 1
+                if job.completed >= job.total or not any(x.get("job_id") == job.id for x in q if x["chapter_id"] != chapter_id):
+                    job.status, job.current = "completed", "Claude đã dịch xong"
+        db.commit()
+    return {"ok": True}
+
+
+CLAUDE_IN, CLAUDE_OUT, CLAUDE_LOG = DATA / "claude_in", DATA / "claude_out", DATA / "claude_run.log"
+_claude_proc: "subprocess.Popen | None" = None
+CLAUDE_BATCH = max(1, int(os.environ.get("CLAUDE_BATCH", "8")))
+
+
+def ingest_claude_out() -> int:
+    """Nhận các file data/claude_out/<chapter_id>.txt (dòng 1 = tiêu đề, rồi nội dung) vào DB."""
+    n = 0
+    CLAUDE_OUT.mkdir(parents=True, exist_ok=True)
+    for f in sorted(CLAUDE_OUT.glob("*.txt")):
+        try:
+            with SessionLocal() as db:
+                ch = db.get(Chapter, f.stem)
+            if not ch:
+                continue
+            first, _, rest = f.read_text(encoding="utf-8").lstrip().partition("\n")
+            if not rest.strip():
+                continue
+            put_edited(ch.book_id, ch.id, EditedBody(title=first.strip(), text=rest))
+            f.unlink()
+            n += 1
+        except Exception:  # noqa: BLE001 - file hỏng thì để lại, báo qua log
+            logger.exception("ingest_claude_out failed for %s", f)
+    return n
+
+
+CLAUDE_LAST = DATA / "claude_last.json"
+LOGIN_WARN_HOURS = 48
+_login_cache: dict = {"at": 0.0, "info": None}
+AUTH_MSG = "Phiên đăng nhập Claude đã hết hạn hoặc chưa đăng nhập. Mở terminal chạy: claude auth login (hoặc claude setup-token) rồi bấm lại."
+_AUTH_PATTERNS = ("not logged in", "please run /login", "failed to authenticate", "oauth session expired",
+                  "oauth token", "authentication_error", "invalid api key", "api error: 401", "http 401")
+_LIMIT_PATTERNS = ("usage limit", "limit reached", "rate limit", "rate_limit", "api error: 429", "overloaded", "quota")
+
+
+def classify_claude_output(text: str, exit_code: int | None) -> tuple[str, str]:
+    """Trả về (state, message). state: ok | auth | limit | error. Nhận diện theo thông báo thật của claude -p."""
+    low = text.lower()
+    if any(k in low for k in _AUTH_PATTERNS):
+        return "auth", AUTH_MSG
+    if any(k in low for k in _LIMIT_PATTERNS):
+        lines = [x.strip() for x in text.splitlines() if x.strip() and "ignoring" not in x.lower()]
+        hit = next((x for x in reversed(lines) if any(k in x.lower() for k in _LIMIT_PATTERNS)), "")
+        return "limit", f"Claude đã hết hạn mức sử dụng, thử lại sau. ({hit[:160]})"
+    if exit_code not in (0, None):
+        lines = [x.strip() for x in text.splitlines() if x.strip() and "ignoring" not in x.lower()]
+        return "error", f"Claude kết thúc với lỗi (mã {exit_code}): {(lines[-1] if lines else 'không có thông báo')[:200]}"
+    return "ok", ""
+
+
+def claude_login_info(force: bool = False) -> dict | None:
+    """Đăng nhập Claude hiện tại (cache 5 phút). Không trả email/org. None = không kiểm tra được."""
+    import time
+    now = time.time()
+    if not force and _login_cache["info"] is not None and now - _login_cache["at"] < 300:
+        return _login_cache["info"]
+    exe = shutil.which("claude")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8",
+                             timeout=25, stdin=subprocess.DEVNULL).stdout
+        data = json.loads(out[out.index("{"):])
+    except Exception:  # noqa: BLE001 - không kiểm tra được thì đừng chặn người dùng
+        return None
+    exp = data.get("loginExpiresAt")
+    hours = None
+    if exp:
+        try:
+            hours = (datetime.fromisoformat(exp.replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds() / 3600
+        except ValueError:
+            hours = None
+    info = {"logged_in": bool(data.get("loggedIn")), "expires_at": exp, "hours_left": None if hours is None else round(hours, 1)}
+    _login_cache.update(at=now, info=info)
+    return info
+
+
+def login_problem(info: dict | None) -> str:
+    """Chuỗi cảnh báo (rỗng nếu ổn)."""
+    if not info:
+        return ""
+    if not info["logged_in"] or (info["hours_left"] is not None and info["hours_left"] <= 0):
+        return AUTH_MSG
+    if info["hours_left"] is not None and info["hours_left"] < LOGIN_WARN_HOURS:
+        return f"Đăng nhập Claude sẽ hết hạn sau khoảng {max(1, round(info['hours_left']))} giờ. Chạy claude auth login (hoặc claude setup-token) trước khi hết."
+    return ""
+
+
+def _save_last(state: str, message: str, ingested: int = 0) -> None:
+    CLAUDE_LAST.write_text(json.dumps({"state": state, "message": message, "ingested": ingested,
+                                       "at": utcnow().isoformat()}, ensure_ascii=False), encoding="utf-8")
+
+
+async def _claude_waiter(proc, log_offset: int) -> None:
+    code = await asyncio.to_thread(proc.wait)
+    n = await asyncio.to_thread(ingest_claude_out)
+    try:
+        with open(CLAUDE_LOG, "rb") as fh:
+            fh.seek(log_offset)
+            text = fh.read().decode("utf-8", "replace")
+    except OSError:
+        text = ""
+    state, msg = classify_claude_output(text, code)
+    if state == "ok" and n == 0:
+        state, msg = "error", "Claude chạy xong nhưng không tạo bản dịch nào (xem data/claude_run.log)."
+    _save_last(state, msg, n)
+    _login_cache["info"] = None  # đọc lại trạng thái đăng nhập sau mỗi lần chạy
+
+
+@app.get("/api/claude-run")
+def claude_run_status():
+    running = _claude_proc is not None and _claude_proc.poll() is None
+    try:
+        last = json.loads(CLAUDE_LAST.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        last = None
+    info = claude_login_info()
+    return {"running": running, "pending": len(claude_queue()), "available": bool(shutil.which("claude")),
+            "login": info, "login_warning": login_problem(info), "last": last}
+
+
+@app.post("/api/claude-run")
+async def claude_run():
+    """Mở một phiên Claude Code không đầu để xử lý hàng chờ. Chỉ có quyền Read/Write, không Bash, không mạng."""
+    global _claude_proc
+    if _claude_proc is not None and _claude_proc.poll() is None:
+        raise HTTPException(409, "Claude đang xử lý hàng chờ")
+    exe = shutil.which("claude")
+    if not exe:
+        raise HTTPException(400, "Không tìm thấy lệnh 'claude' trên máy")
+    problem = login_problem(claude_login_info(force=True))
+    if problem and problem == AUTH_MSG:
+        _save_last("auth", AUTH_MSG)
+        raise HTTPException(401, AUTH_MSG)
+    queue = claude_queue()[:CLAUDE_BATCH]
+    if not queue:
+        raise HTTPException(400, "Hàng chờ trống")
+    CLAUDE_IN.mkdir(parents=True, exist_ok=True)
+    CLAUDE_OUT.mkdir(parents=True, exist_ok=True)
+    (CLAUDE_IN / "queue.json").write_text(json.dumps(queue, ensure_ascii=False, indent=1), encoding="utf-8")
+    prompt = (
+        "Xử lý hàng chờ của app Văn Mạch. Đọc data/claude_in/queue.json (danh sách mục). Với MỖI mục:\n"
+        "- Đọc raw_path (bản gốc tiếng Trung, dòng 1 là tiêu đề) và glossary_path nếu tồn tại (bảng 'Gốc=Dịch', BẮT BUỘC theo).\n"
+        "- kind='translate': dịch chương sang tiếng Việt. kind='review': đọc thêm draft_path (bản nháp của API) rồi biên tập: "
+        "sửa tên riêng sai, câu lủng củng, nghĩa sai/sót; giữ cái đúng.\n"
+        "- Bám sát gốc: số đoạn bằng đúng bản gốc, không thêm/bớt/đổi thứ tự, bỏ dòng quảng cáo/watermark của trang; "
+        "không còn chữ Hán; giữ từ Hán-Việt đặc trưng, văn mượt tự nhiên.\n"
+        "- Ghi kết quả vào data/claude_out/<chapter_id>.txt: dòng 1 = 'Chương N: Tên chương', dòng 2 trống, rồi nội dung, "
+        "mỗi đoạn cách nhau một dòng trống.\n"
+        "Không sửa file nào khác. Xong thì trả lời một dòng: đã làm bao nhiêu chương."
+    )
+    cmd = [exe, "-p", prompt, "--allowedTools", "Read", "Write(data/claude_out/*)", "--output-format", "text"]
+    log = open(CLAUDE_LOG, "ab")
+    log_offset = CLAUDE_LOG.stat().st_size if CLAUDE_LOG.exists() else 0
+    try:
+        _claude_proc = subprocess.Popen(cmd, cwd=str(DATA.parent), stdout=log, stderr=subprocess.STDOUT,
+                                        stdin=subprocess.DEVNULL)
+    except OSError as exc:
+        raise HTTPException(500, f"Không chạy được lệnh claude: {exc}") from exc
+    finally:
+        log.close()
+    add_task(_claude_waiter(_claude_proc, log_offset))
+    return {"started": len(queue)}
+
+
+@app.post("/api/claude-queue/ingest")
+def claude_ingest():
+    return {"ingested": ingest_claude_out()}
 
 
 @app.post("/api/books/{book_id}/watch")
 def set_watch(book_id: str, req: WatchRequest):
     with SessionLocal() as db:
-        if not db.get(Book, book_id):
+        book = db.get(Book, book_id)
+        if not book:
             raise HTTPException(404, "Không tìm thấy truyện")
+        if req.enabled and "dichtienghoa" in (book.domain or ""):
+            raise HTTPException(400, "Nguồn dichtienghoa đã tắt (không crawl nữa).")
         watch = db.get(Watch, book_id)
+        if watch is None:  # sách đăng bằng script có thể chưa có dòng Watch
+            watch = Watch(book_id=book_id, enabled=req.enabled)
+            db.add(watch)
         watch.enabled = req.enabled
-        db.get(Book, book_id).ongoing = req.enabled
+        book.ongoing = req.enabled
         db.commit()
         return {"book_id": book_id, "enabled": watch.enabled, "cadence_hours": watch.cadence_hours}
 
@@ -566,6 +984,8 @@ async def check_now(book_id: str):
         book = db.get(Book, book_id)
         if not book:
             raise HTTPException(404, "Không tìm thấy truyện")
+        if "dichtienghoa" in (book.domain or ""):
+            raise HTTPException(400, "Nguồn dichtienghoa đã tắt (không crawl nữa).")
         job = create_job(db, book_id, "scan")
     add_task(run_scan(job.id, book_id, ongoing=True))
     return {"job_id": job.id}
@@ -580,7 +1000,9 @@ def chapter_text(book_id: str, chapter_id: str, kind: str):
         path = chapter.raw_path if kind == "raw" else chapter.polished_path if kind == "edited" else None
         if not path or not Path(path).exists():
             raise HTTPException(404, "Chưa có nội dung")
-        return PlainTextResponse(Path(path).read_text(encoding="utf-8"))
+        # no-store: nội dung chương đổi khi dịch lại, trình duyệt không được dùng bản cũ.
+        return PlainTextResponse(Path(path).read_text(encoding="utf-8"),
+                                 headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/books/{book_id}/export")

@@ -292,6 +292,18 @@ async def fetch_page(url: str, on_status: StatusCallback | None = None, expand: 
             if on_status:
                 await on_status(f"{host}: plain HTTP blocked ({type(http_error).__name__}); trying Chrome-fingerprint client.")
 
+    # Tier 1.5: the host already has a human-verified browser tab -> fetch from inside it
+    # (same-origin fetch, no navigation), so chapters after the first never re-challenge.
+    from .browser import session as _session
+    if not expand and _session.has_anchor(url):
+        await throttle(host)
+        try:
+            got = await _session.fetch_in_page(url, guard=validate_public_url)
+        except Exception:
+            got = None
+        if got is not None:
+            return got[0], got[1], True
+
     # Tier 2: curl_cffi impersonation (browserless). Works outright for TLS/fingerprint
     # blocks, and for challenge sites once the browser has minted a clearance cookie.
     if host not in BROWSER_HOSTS:
@@ -484,8 +496,27 @@ def extract_cover(document: str, base_url: str) -> str | None:
     return None
 
 
+# Chinese site categories -> Hán-Việt genre names. "Other" buckets map to "" (dropped).
+_GENRE_VI = {"玄幻": "Huyền huyễn", "奇幻": "Kỳ huyễn", "武侠": "Võ hiệp", "武俠": "Võ hiệp",
+             "修真": "Tu chân", "仙侠": "Tiên hiệp", "仙俠": "Tiên hiệp", "都市": "Đô thị",
+             "言情": "Ngôn tình", "历史": "Lịch sử", "曆史": "Lịch sử", "歷史": "Lịch sử",
+             "军事": "Quân sự", "軍事": "Quân sự", "科幻": "Khoa huyễn", "网游": "Võng du",
+             "網遊": "Võng du", "游戏": "Trò chơi", "悬疑": "Huyền nghi", "懸疑": "Huyền nghi",
+             "灵异": "Linh dị", "靈異": "Linh dị", "穿越": "Xuyên việt", "重生": "Trọng sinh",
+             "末世": "Mạt thế", "女生": "Nữ sinh", "同人": "Đồng nhân", "其他": "", "其它": ""}
+
+
+def _genre_vi(raw: str) -> list[str]:
+    """'玄幻奇幻' -> ['Huyền huyễn', 'Kỳ huyễn']; unknown Chinese text is kept as-is."""
+    raw = re.sub(r"(小说|小說)$", "", raw.strip())
+    found = [vi for cn, vi in _GENRE_VI.items() if cn in raw]
+    if found:
+        return [g for g in dict.fromkeys(found) if g]
+    return [raw] if raw else []
+
+
 def extract_book_meta(document: str) -> dict[str, str]:
-    """Original (Chinese) title and author from a novel's detail page; "" when not found."""
+    """Original (Chinese) title, author and genres ("A, B") from a novel's detail page; "" when not found."""
     soup = BeautifulSoup(document, "html.parser")
 
     def meta(name: str) -> str:
@@ -504,7 +535,15 @@ def extract_book_meta(document: str) -> dict[str, str]:
     original = meta("og:novel:book_name") or text(".original-title .chinese-text")
     if not re.search(r"[一-鿿]", original):
         original = ""
-    return {"author": author.strip()[:255], "original_title": original[:500]}
+    genres = [t.get_text(strip=True) for t in soup.select(".genre-tag")]
+    if not genres:
+        category = meta("og:novel:category")
+        if not category:
+            found = re.search(r"本书属于(\S+?)[,，。]", meta("description"))
+            category = found.group(1) if found else ""
+        genres = _genre_vi(category)
+    genres = [g for g in dict.fromkeys(genres) if g][:6]
+    return {"author": author.strip()[:255], "original_title": original[:500], "genres": ", ".join(genres)[:255]}
 
 
 async def download_image(url: str, referer: str = "", timeout: float = 25) -> tuple[bytes, str] | None:

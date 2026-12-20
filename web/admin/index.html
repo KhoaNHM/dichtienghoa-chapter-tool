@@ -103,6 +103,19 @@ tbody tr:hover{background:rgba(232,195,114,.04)}
 .drawer .bd h3{margin:0 0 12px;font:600 12px var(--sans);letter-spacing:.14em;color:var(--gold)}
 .dup{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .dup:last-child{border-bottom:0}
+/* global toolbar: dán link = crawl, gõ chữ = tìm */
+.tb{position:relative;margin-bottom:22px}
+.tb .in{width:100%;height:48px;font-size:15px;padding:0 16px 0 44px;background:var(--panel)}
+.tb .ico{position:absolute;left:15px;top:0;height:48px;display:flex;align-items:center;color:var(--dim);pointer-events:none}
+.tb .hint{font-size:12px;color:var(--mut);margin-top:7px;min-height:16px}
+.gres{position:absolute;left:0;right:0;top:100%;margin-top:4px;background:var(--panel2);border:1px solid rgba(232,195,114,.25);border-radius:12px;box-shadow:0 24px 48px -12px rgba(0,0,0,.85);max-height:460px;overflow:auto;z-index:35;padding:6px 0}
+.gres .sec{font-size:11px;font-weight:600;letter-spacing:.14em;color:var(--gold);padding:10px 16px 4px;text-transform:uppercase}
+.gres .it{display:flex;align-items:center;gap:12px;padding:9px 16px;cursor:pointer;color:var(--fg)}
+.gres .it:hover,.gres .it.act{background:rgba(232,195,114,.08)}
+.gres .it .t{flex:1;min-width:0}
+.gres .it .s{font-size:12px;color:var(--mut)}
+.gres .it .thumb{width:28px;height:38px;font-size:13px}
+.gres .foot{padding:8px 16px;font-size:12px;color:var(--dim);border-top:1px solid var(--line);margin-top:4px}
 @media (max-width:860px){
   .side{flex:1 1 100%;flex-direction:row;align-items:center;padding:10px 12px;gap:2px;overflow-x:auto;border-right:0;border-bottom:1px solid rgba(232,195,114,.14);position:sticky;top:0;z-index:20}
   .logo{padding:0 8px 0 0}.logo b,.logo small{display:none}
@@ -127,7 +140,15 @@ tbody tr:hover{background:rgba(232,195,114,.04)}
     </nav>
     <div class="foot nav"><a href="/"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2zM22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z"/></svg><span class="t">Trang đọc</span></a></div>
   </aside>
-  <main class="main" id="app"><div class="empty">Đang tải…</div></main>
+  <main class="main">
+    <div class="tb" id="tb">
+      <span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span>
+      <input class="in" id="gq" type="text" placeholder="Dán link truyện để crawl, hoặc gõ tên truyện / tên chương / số chương để tìm…" autocomplete="off" aria-label="Tìm kiếm hoặc dán link crawl">
+      <div class="gres" id="gres" hidden></div>
+      <div class="hint" id="gHint">Enter: tìm · dán link http(s) rồi Enter: crawl truyện mới</div>
+    </div>
+    <div id="app"><div class="empty">Đang tải…</div></div>
+  </main>
 </div>
 <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Xem chương">
   <div class="bk" data-close></div>
@@ -150,7 +171,7 @@ async function api(url, body, method) {
 }
 let tT; function toast(m, err) { const t = $('#toast'); t.textContent = m; t.className = 'toast show' + (err ? ' err' : ''); clearTimeout(tT); tT = setTimeout(() => t.className = 'toast', 3500); }
 const LS = { get: (k, d) => { try { const v = localStorage.getItem('adm:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => localStorage.setItem('adm:' + k, JSON.stringify(v)) };
-const MODELS = { local: ['deepseek-r1:8b', 'qwen2.5:7b-instruct', 'qwen2.5-coder:7b', 'qwen2.5:3b-instruct'], cloud: ['gpt-4o-mini', 'gpt-4o'] };
+const MODELS = { fpt: [''], claude: [''] };  // model FPT lấy từ ô Cấu hình API
 const PAL = [['#5a3a10','#140a03'],['#1f3a6a','#070d1c'],['#5a1f2e','#14060a'],['#1f4a3e','#06130f'],['#3d2a66','#0d0818'],['#4a4a52','#101014']];
 const hash = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 const thumb = b => b.cover ? `<div class="thumb"><img src="${esc(b.cover)}" alt="" loading="lazy"></div>`
@@ -158,7 +179,7 @@ const thumb = b => b.cover ? `<div class="thumb"><img src="${esc(b.cover)}" alt=
 function ago(iso) { const t = Date.parse(iso || ''); if (!t) return '—'; const m = Math.round((Date.now() - t) / 60000);
   return m < 1 ? 'vừa xong' : m < 60 ? m + ' phút trước' : m < 1440 ? Math.round(m / 60) + ' giờ trước' : Math.round(m / 1440) + ' ngày trước'; }
 const JOB_KIND = { scan: 'Crawl', edit: 'Dịch AI' };
-const JOB_ST = { queued: ['Chờ', 'p-info'], running: ['Đang chạy', 'p-gold'], done: ['Xong', 'p-ok'], completed: ['Xong', 'p-ok'], failed: ['Lỗi', 'p-err'], interrupted: ['Gián đoạn', 'p-warn'], partial: ['Xong một phần', 'p-warn'] };
+const JOB_ST = { queued: ['Chờ', 'p-info'], running: ['Đang chạy', 'p-gold'], done: ['Xong', 'p-ok'], completed: ['Xong', 'p-ok'], failed: ['Lỗi', 'p-err'], interrupted: ['Gián đoạn', 'p-warn'], waiting_claude: ['Chờ Claude', 'p-info'], partial: ['Xong một phần', 'p-warn'] };
 const jobPill = s => { const [l, c] = JOB_ST[s] || [s, 'p-mut']; return `<span class="pill ${c}">${esc(l)}</span>`; };
 const RAW = { saved: ['Đã tải', 'p-ok'], pending: ['Chưa tải', 'p-mut'], failed: ['Lỗi tải', 'p-err'] };
 const EDIT = { saved: ['Đã dịch', 'p-ok'], pending: ['Chưa dịch', 'p-mut'], editing: ['Đang dịch', 'p-gold'], failed: ['Lỗi dịch', 'p-err'] };
@@ -316,7 +337,7 @@ async function viewBook(id) {
   const list = CH.filter(F[bs.filter]).filter(c => !q || String(c.index) === q || c.title.toLowerCase().includes(q));
   const PS = 100, pages = Math.max(1, Math.ceil(list.length / PS)); bs.page = Math.min(bs.page, pages - 1);
   const slice = list.slice(bs.page * PS, bs.page * PS + PS);
-  const prov = LS.get('prov', 'local'), model = LS.get('model', MODELS[prov][0]);
+  const prov = ['fpt','claude'].includes(LS.get('prov')) ? LS.get('prov') : 'fpt', model = '';
   $app.innerHTML = `
   <a href="#/books" style="color:var(--mut);display:inline-flex;height:36px;align-items:center">← Danh sách truyện</a>
   <div class="ph" style="margin-top:6px"><div class="row" style="gap:16px;flex-wrap:nowrap;min-width:0">${thumb(b).replace('class="thumb"', 'class="thumb" style="width:56px;height:78px;font-size:26px"')}
@@ -330,13 +351,29 @@ async function viewBook(id) {
   </div>
   <div class="card" style="margin-bottom:20px"><h2>Dịch bằng AI</h2>
     <div class="row" style="align-items:flex-end;gap:12px">
-      <label class="lb">Nguồn<select class="in" id="prov"><option value="local">Local · Ollama</option><option value="cloud">Cloud · OpenAI</option></select></label>
-      <label class="lb">Model<select class="in" id="model"></select></label>
+      <label class="lb">Nguồn<select class="in" id="prov"><option value="fpt">API (FPT / DeepSeek)</option><option value="claude">Claude (xếp hàng chờ)</option></select></label>
+      <label class="lb" id="apiBtnWrap">Cấu hình<button class="btn" id="apiCfgBtn" type="button" style="height:42px">⚙ API</button></label>
+      <label class="lb" id="revWrap" style="flex-direction:row;align-items:center;gap:8px;height:42px"><input type="checkbox" id="revChk" ${LS.get('rev', true) ? 'checked' : ''}> Claude biên tập sau khi dịch</label>
+      <select id="model" hidden></select>
       <label class="lb">Phạm vi<select class="in" id="scope">
         <option value="sel">Các chương đã chọn</option><option value="next">N chương chưa dịch tiếp theo</option><option value="range">Từ chương … đến …</option><option value="failed">Chương dịch lỗi</option></select></label>
       <label class="lb" id="nWrap">Số chương<input class="in" id="nCount" type="number" min="1" value="${LS.get('n', 10)}" style="width:90px"></label>
       <label class="lb" id="rWrap" hidden>Từ – đến<span class="row" style="gap:6px;flex-wrap:nowrap"><input class="in" id="rFrom" type="number" min="1" style="width:90px"><input class="in" id="rTo" type="number" min="1" style="width:90px"></span></label>
       <button class="btn gold" id="runEdit" style="height:42px">Bắt đầu dịch <span id="runN" class="num" style="color:#1d1406"></span></button>
+    </div>
+    <div id="cqBar" class="row" style="margin-top:14px;gap:12px;align-items:center" hidden>
+      <span>Hàng chờ Claude: <b id="cqN" class="num">0</b> chương</span>
+      <button class="btn" id="cqRun" type="button">Gọi Claude xử lý hàng chờ</button>
+      <span id="cqMsg" style="color:var(--mut);font-size:12.5px"></span>
+    </div>
+    <div id="apiCfg" hidden style="margin-top:14px;border-top:1px solid var(--line,#2a2a33);padding-top:14px">
+      <div class="row" style="align-items:flex-end;gap:12px;flex-wrap:wrap">
+        <label class="lb">Địa chỉ API<input class="in" id="cfgUrl" style="width:300px" placeholder="https://…/v1"></label>
+        <label class="lb">Model<input class="in" id="cfgModel" style="width:230px"></label>
+        <label class="lb">API key <span id="cfgHint" class="num"></span><input class="in" id="cfgKey" type="password" autocomplete="off" style="width:260px" placeholder="để trống = giữ key hiện tại"></label>
+        <button class="btn gold" id="cfgSave" type="button" style="height:42px">Lưu</button>
+      </div>
+      <div style="margin-top:8px;color:var(--mut);font-size:12.5px">API tương thích OpenAI. Key lưu trên máy chủ, không hiện lại. Hết hạn mức thì phần còn lại tự chuyển sang hàng chờ Claude.</div>
     </div></div>
   <div class="row" style="justify-content:space-between;margin-bottom:12px">
     <div class="seg">${[['all','Tất cả'],['untr','Chưa dịch'],['vi','Đã dịch'],['fail','Lỗi'],['noraw','Chưa tải']].map(([k,l]) => `<button data-f="${k}" class="${bs.filter===k?'on':''}">${l}<b>${cnt[k]}</b></button>`).join('')}</div>
@@ -362,9 +399,29 @@ async function viewBook(id) {
   const pv = $('#prov'), md = $('#model'), sc = $('#scope');
   pv.value = prov; const fill = () => { md.innerHTML = MODELS[pv.value].map(m => `<option>${m}</option>`).join(''); md.value = MODELS[pv.value].includes(LS.get('model')) ? LS.get('model') : MODELS[pv.value][0]; };
   fill(); md.value = MODELS[prov].includes(model) ? model : md.value;
-  try { const cfg = await api('/api/config'); pv.querySelector('[value=cloud]').disabled = !cfg.cloud_available; } catch {}
-  pv.onchange = () => { LS.set('prov', pv.value); fill(); LS.set('model', md.value); };
-  md.onchange = () => LS.set('model', md.value);
+  const apiPanel = $('#apiCfg');
+  const loadCfg = async () => { try { const c = await api('/api/ai-config');
+    $('#cfgUrl').value = c.base_url; $('#cfgModel').value = c.model; $('#cfgKey').value = '';
+    $('#cfgHint').textContent = c.key_set ? `(đã có key ${c.key_hint})` : '(chưa có key)'; } catch {} };
+  $('#apiCfgBtn').onclick = async () => { apiPanel.hidden = !apiPanel.hidden; if (!apiPanel.hidden) await loadCfg(); };
+  $('#cfgSave').onclick = async () => {
+    try { await api('/api/ai-config', { base_url: $('#cfgUrl').value, model: $('#cfgModel').value, key: $('#cfgKey').value }, 'PUT');
+      toast('Đã lưu cấu hình API'); await loadCfg(); } catch (e) { toast(e.message, true); } };
+  const syncProv = () => { $('#apiBtnWrap').hidden = pv.value !== 'fpt'; $('#revWrap').hidden = pv.value !== 'fpt'; if (pv.value !== 'fpt') apiPanel.hidden = true;
+    $('#runEdit').firstChild.textContent = pv.value === 'claude' ? 'Gửi Claude ' : 'Bắt đầu dịch '; };
+  syncProv();
+  $('#revChk').onchange = e => LS.set('rev', e.target.checked);
+  const cqRefresh = async () => { try { const r = await api('/api/claude-run');
+    const bad = r.login_warning || (r.last && r.last.state !== 'ok' ? r.last.message : '');
+    $('#cqBar').hidden = !(r.pending || r.running || bad); $('#cqN').textContent = r.pending;
+    $('#cqRun').disabled = r.running || !r.available || !r.pending;
+    $('#cqMsg').style.color = bad ? 'var(--err)' : 'var(--mut)';
+    $('#cqMsg').textContent = r.running ? 'Claude đang xử lý… (tốn token của gói Claude Code)' : (!r.available ? 'Không tìm thấy lệnh claude' : bad);
+    if (r.running) setTimeout(cqRefresh, 5000); } catch {} };
+  $('#cqRun').onclick = async () => { try { const r = await api('/api/claude-run', {}); toast(`Claude bắt đầu xử lý ${r.started} chương`); cqRefresh(); } catch (e) { toast(e.message, true); cqRefresh(); } };
+  cqRefresh();
+  pv.onchange = () => { LS.set('prov', pv.value); fill(); syncProv(); };
+  
   sc.value = LS.get('scope', bs.sel.size ? 'sel' : 'next');
   const pick = () => {
     const ok = c => c.raw_status === 'saved';
@@ -385,11 +442,81 @@ async function viewBook(id) {
     const ids = pick().map(c => c.id); if (!ids.length) return;
     const re = pick().filter(c => c.edit_status === 'saved').length;
     if (re && !confirm(`${re} chương đã có bản dịch sẽ bị dịch lại (ghi đè). Tiếp tục?`)) return;
-    try { await api(`/api/books/${id}/edit`, { chapter_ids: ids, provider: pv.value, model: md.value, target_language: 'Vietnamese' });
-      toast(`Đã đưa ${ids.length} chương vào hàng dịch`); bs.sel.clear(); poll(); location.hash = '#/jobs'; }
+    try { await api(`/api/books/${id}/edit`, { chapter_ids: ids, provider: pv.value, model: md.value, target_language: 'Vietnamese', review: pv.value === 'fpt' && $('#revChk').checked });
+      setTimeout(cqRefresh, 1500); toast(pv.value === 'claude' ? `Đã gửi ${ids.length} chương vào hàng chờ Claude — nhắn Claude «dịch hàng chờ»` : `Đã đưa ${ids.length} chương vào hàng dịch`); bs.sel.clear(); poll(); location.hash = '#/jobs'; }
     catch (e) { toast(e.message, true); }
   };
+  if (pendingOpen && pendingOpen.bid === id) { const cid = pendingOpen.cid; pendingOpen = null; openDrawer(id, cid); }
 }
+
+/* -------- global toolbar: tìm kiếm / crawl bằng link -------- */
+const gq = $('#gq'), gres = $('#gres'), gHint = $('#gHint');
+let gT = null, gSeq = 0, pendingOpen = null;
+const isUrl = s => /^https?:\/\/\S+$/i.test(s);
+const goto = h => { if (location.hash === h) route(); else location.hash = h; };
+function gShow(html) { gres.innerHTML = html; gres.hidden = false; }
+const searchHash = q => '#/search/' + encodeURIComponent(q);
+// Gợi ý nhanh dưới ô tìm kiếm: chỉ truyện/chương trong thư viện, còn lại ở trang kết quả.
+function gRender(q, d) {
+  let h = '';
+  if (d.books.length) h += '<div class="sec">Truyện</div>' + d.books.slice(0, 5).map(b => `<div class="it" data-gbook="${esc(b.id)}">${thumb(b)}
+    <div class="t ellip"><div class="ttl ellip">${esc(b.title)}</div><div class="s ellip">${esc(b.domain)}${b.author ? ' · ' + esc(b.author) : ''}</div></div></div>`).join('');
+  if (d.chapters.length) h += '<div class="sec">Chương</div>' + d.chapters.slice(0, 6).map(c => `<div class="it" data-gbook="${esc(c.book_id)}" data-gch="${esc(c.id)}">
+    <span class="num" style="min-width:52px">#${c.index}</span>
+    <div class="t ellip"><div class="ellip">${esc(c.title)}</div><div class="s ellip">${esc(c.book_title)} · ${c.edit_status === 'saved' ? 'đã dịch' : c.raw_status === 'saved' ? 'đã tải' : 'chưa tải'}</div></div></div>`).join('');
+  if (!h) h = '<div class="empty" style="padding:14px">Không có trong thư viện.</div>';
+  h += `<div class="foot"><a href="${searchHash(q)}" data-gall>Xem tất cả kết quả, cả trên internet →</a></div>`;
+  gShow(h);
+  $$('#gres [data-gbook]').forEach(el => el.onclick = () => {
+    if (el.dataset.gch) pendingOpen = { bid: el.dataset.gbook, cid: el.dataset.gch };
+    gres.hidden = true; gq.value = ''; goto('#/book/' + el.dataset.gbook);
+  });
+  $('#gres [data-gall]').onclick = e => { e.preventDefault(); gres.hidden = true; gq.value = ''; goto(searchHash(q)); };
+}
+async function gSearch(q) {
+  const seq = ++gSeq;
+  try { const d = await api('/api/search?q=' + encodeURIComponent(q)); if (seq === gSeq) gRender(q, d); }
+  catch (e) { if (seq === gSeq) gShow(`<div class="empty" style="padding:18px">${esc(e.message)}</div>`); }
+}
+// Trang kết quả: truyện/chương trong thư viện + kết quả tìm trên internet (hiển thị ngay trong trang).
+async function viewSearch(q) {
+  $app.innerHTML = pageHead('Tìm kiếm', `“${esc(q)}”`) + `<div class="cols">
+    <div class="card"><h2>Trong thư viện</h2><div id="sLocal"><div class="empty">Đang tìm…</div></div></div>
+    <div class="card"><h2>Trên internet</h2><div id="sWeb"><div class="empty">Đang tìm…</div></div></div></div>`;
+  const local = api('/api/search?q=' + encodeURIComponent(q)).then(d => {
+    const el = $('#sLocal'); if (!el) return;
+    el.innerHTML = (!d.books.length && !d.chapters.length) ? '<div class="empty">Không có trong thư viện.</div>' :
+      d.books.map(b => `<a class="job" style="flex-direction:row;align-items:center;gap:12px;color:var(--fg)" href="#/book/${b.id}">${thumb(b)}<div style="min-width:0"><div class="ttl ellip">${esc(b.title)}</div><div class="num ellip" style="font-size:12px">${esc(b.domain)}${b.author ? ' · ' + esc(b.author) : ''}</div></div></a>`).join('') +
+      d.chapters.map(c => `<a class="job" style="flex-direction:row;align-items:center;gap:12px;color:var(--fg)" href="#/book/${c.book_id}" data-pc="${esc(c.id)}" data-pb="${esc(c.book_id)}"><span class="num" style="min-width:52px">#${c.index}</span><div style="min-width:0"><div class="ellip">${esc(c.title)}</div><div class="num ellip" style="font-size:12px">${esc(c.book_title)}</div></div></a>`).join('');
+    $$('#sLocal [data-pc]').forEach(a => a.onclick = e => { e.preventDefault(); pendingOpen = { bid: a.dataset.pb, cid: a.dataset.pc }; goto('#/book/' + a.dataset.pb); });
+  }).catch(e => { const el = $('#sLocal'); if (el) el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+  const web = api('/api/web-search?q=' + encodeURIComponent(q)).then(d => {
+    const el = $('#sWeb'); if (!el) return;
+    el.innerHTML = d.results.length ? d.results.map(r => `<a class="job" style="color:var(--fg)" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">
+      <div class="ttl" style="color:var(--gold2)">${esc(r.title)}</div><div class="num" style="font-size:12px">${esc(r.domain)}</div>
+      ${r.snippet ? `<div style="color:var(--mut);font-size:13px;line-height:1.5">${esc(r.snippet)}</div>` : ''}</a>`).join('')
+      : '<div class="empty">Không có kết quả trên internet.</div>';
+  }).catch(e => { const el = $('#sWeb'); if (el) el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+  await Promise.all([local, web]);
+}
+async function gCrawl(url) {
+  try { const r = await api('/api/scan', { url, ongoing: true });
+    toast('Đã thêm vào hàng chờ crawl'); gq.value = ''; gres.hidden = true; gHint.textContent = ''; poll(); goto('#/book/' + r.book_id); }
+  catch (e) { toast(e.message, true); }
+}
+gq.oninput = () => {
+  const v = gq.value.trim(); clearTimeout(gT);
+  if (!v) { gres.hidden = true; gHint.textContent = 'Enter: tìm · dán link http(s) rồi Enter: crawl truyện mới'; return; }
+  if (isUrl(v)) { gres.hidden = true; gHint.textContent = 'Nhấn Enter để crawl link này'; return; }
+  gHint.textContent = 'Enter: tìm trong thư viện và trên internet · dán link http(s) rồi Enter: crawl truyện mới';
+  gT = setTimeout(() => gSearch(v), 250);
+};
+gq.onkeydown = e => {
+  if (e.key === 'Enter') { e.preventDefault(); const v = gq.value.trim(); if (!v) return;
+    if (isUrl(v)) gCrawl(v); else { clearTimeout(gT); gres.hidden = true; goto(searchHash(v)); } }  else if (e.key === 'Escape') { gres.hidden = true; }
+};
+gq.onfocus = () => { if (gq.value.trim() && !isUrl(gq.value.trim()) && gres.innerHTML) gres.hidden = false; };
+document.addEventListener('mousedown', e => { if (!$('#tb').contains(e.target)) gres.hidden = true; });
 
 /* -------- drawer: CN ⇄ VI -------- */
 let dw = null;
@@ -509,6 +636,7 @@ async function route() {
     else if (a === 'jobs') await viewJobs();
     else if (a === 'logs') await viewLogs();
     else if (a === 'llm') await viewLlm();
+    else if (a === 'search') await viewSearch(decodeURIComponent(b || ''));
     else await viewHome();
   } catch (e) { $app.innerHTML = `<div class="empty">Lỗi: ${esc(e.message)}</div>`; }
 }

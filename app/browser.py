@@ -88,6 +88,7 @@ class BrowserSession:
         self._browser = None
         self._context = None
         self._process: subprocess.Popen | None = None
+        self._anchors: dict = {}  # origin -> cleared Playwright page used for in-page fetches
         self.mode = os.environ.get("NOVEL_BROWSER_MODE", "cdp").lower()
         self.port = int(os.environ.get("NOVEL_CDP_PORT", "9333"))
         self.challenge_timeout = float(os.environ.get("NOVEL_CHALLENGE_TIMEOUT", "300"))
@@ -188,6 +189,7 @@ class BrowserSession:
                 except Exception:
                     pass
         self._pw = self._browser = self._context = None
+        self._anchors.clear()
 
     async def close(self) -> None:
         if self._pw_loop is None:
@@ -254,12 +256,57 @@ class BrowserSession:
                     await self._expand_listing(page)
                 content, final_url = await page.content(), page.url
                 await self._mint_cookies(page, url)
+                # Keep this cleared tab as the host's "anchor": later chapters are fetched from
+                # inside it (same-origin fetch, no navigation), so no new challenge per chapter.
+                origin = self._origin(final_url)
+                old = self._anchors.get(origin)
+                self._anchors[origin] = page
+                if old is not None and old is not page:
+                    try:
+                        await old.close()
+                    except Exception:
+                        pass
                 return content, final_url
             finally:
-                try:
-                    await page.close()
-                except Exception:
-                    pass
+                if self._anchors.get(self._origin(page.url)) is not page:
+                    try:
+                        await page.close()
+                    except Exception:
+                        pass
+
+    @staticmethod
+    def _origin(url: str) -> str:
+        from urllib.parse import urlparse
+        parts = urlparse(url)
+        return f"{parts.scheme}://{parts.netloc}".lower()
+
+    def has_anchor(self, url: str) -> bool:
+        page = self._anchors.get(self._origin(url))
+        return page is not None and not page.is_closed()
+
+    async def fetch_in_page(self, url: str, guard: Callable[[str], None] | None = None) -> tuple[str, str] | None:
+        """Fetch `url` from inside the host's already-verified tab. None => caller should navigate."""
+        return await self._run(self._fetch_in_page_impl(url, guard))
+
+    async def _fetch_in_page_impl(self, url: str, guard) -> tuple[str, str] | None:
+        async with self._get_lock():
+            page = self._anchors.get(self._origin(url))
+            if page is None or page.is_closed():
+                return None
+            try:
+                if guard:
+                    guard(url)
+                status, text, final = await page.evaluate(
+                    "async (u) => { const r = await fetch(u, {credentials: 'include'});"
+                    " return [r.status, await r.text(), r.url]; }", url)
+            except Exception:
+                return None
+            if status >= 400 or len(text) < 200 or self._origin(final) != self._origin(url):
+                return None
+            head = text[:20000]
+            if CHALLENGE_TITLE.search(head) or (len(text) < 60000 and CHALLENGE_TEXT.search(head)) or "cf_chl_opt" in head:
+                return None
+            return text, final
 
     async def _mint_cookies(self, page, url: str) -> None:
         """Hand the cleared session (cookies + UA) to the browserless curl_cffi tier."""

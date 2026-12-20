@@ -228,6 +228,92 @@ class XstimeAdapter:
         return None
 
 
+_CN_DIGIT = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"〇": 0, "两": 2, "兩": 2}
+_CN_UNIT = {"十": 10, "百": 100, "千": 1000, "万": 10000, "萬": 10000}
+
+
+def chinese_number(text: str) -> int | None:
+    """'126' / '一百二十六' / '二〇一' -> int; None when it isn't a number."""
+    text = text.strip()
+    if text.isdigit():
+        return int(text)
+    if text and all(ch in _CN_DIGIT for ch in text):  # positional: 二〇一
+        return int("".join(str(_CN_DIGIT[ch]) for ch in text))
+    total = section = digit = 0
+    for ch in text:
+        if ch in _CN_DIGIT:
+            digit = _CN_DIGIT[ch]
+        elif ch in _CN_UNIT:
+            if _CN_UNIT[ch] >= 10000:
+                total, section = (total + section + digit) * _CN_UNIT[ch], 0
+            else:
+                section += (digit or (1 if ch == "十" else 0)) * _CN_UNIT[ch]
+            digit = 0
+        else:
+            return None
+    return (total + section + digit) or None
+
+
+@dataclass
+class TwkanAdapter:
+    """twkan.com (台灣小說網): static traditional-Chinese HTML, Cloudflare-fronted.
+
+    * Book page /book/<id>.html lists only the latest chapters; the full catalog is the
+      AJAX fragment /ajax_novels/chapterlist/<id>.html (all chapters, ascending).
+    * Chapter: /txt/<id>/<cid>; body is the single class-less <div> inside .txtnav.
+    """
+
+    _AD = re.compile(r"首發|twkan|台灣小說網|請記住|本章未完|最新章節|手打|加更|催更|禮物", re.I)
+
+    def can_handle(self, url: str) -> bool:
+        host = (urlparse(url).hostname or "").lower()
+        return host == "twkan.com" or host.endswith(".twkan.com")
+
+    def parse_listing(self, html: str, url: str, host: str):
+        soup = BeautifulSoup(html, "html.parser")
+        match = re.search(r"/(?:book|txt)/(\d+)|/chapterlist/(\d+)", urlparse(url).path)
+        if not match:
+            return "", [], []
+        book_id = match.group(1) or match.group(2)
+        heading = soup.select_one("h1")
+        og = soup.select_one("meta[property='og:title']")
+        title = heading.get_text(" ", strip=True) if heading else (og["content"] if og and og.get("content") else "")
+        found: dict[str, Link] = {}
+        for a in soup.select("a[href]"):
+            absolute = canonical(urljoin(url, a["href"].strip()))
+            if f"/txt/{book_id}/" not in absolute:
+                continue
+            text = " ".join(a.stripped_strings)
+            number = re.match(r"第\s*([0-9零〇一二两兩三四五六七八九十百千万萬]+)\s*章", text)
+            index = chinese_number(number.group(1)) if number else None
+            if index:
+                found.setdefault(absolute, Link(absolute, text[:500], index))
+        links = sorted(found.values(), key=lambda link: link.chapter_index)
+        next_links = []
+        if "/ajax_novels/" not in urlparse(url).path:
+            next_links = [canonical(urljoin(url, f"/ajax_novels/chapterlist/{book_id}.html"))]
+        return title, links, next_links
+
+    def extract_chapter(self, html: str):
+        soup = BeautifulSoup(html, "html.parser")
+        node = soup.select_one(".txtnav")
+        if node is None:
+            raise ValueError("Không tìm thấy nội dung chương twkan.")
+        title = soup.title.get_text(" ", strip=True) if soup.title else ""
+        for junk in node.select("script,style,ins,h1,.txtinfo,.txtcenter,.txtad"):
+            junk.decompose()
+        body = [d for d in node.find_all("div", recursive=False) if not d.get("class")]
+        if body:
+            node = max(body, key=lambda d: len(d.get_text("")))
+        for br in node.select("br"):
+            br.replace_with("\n")
+        lines = [ln.strip() for ln in node.get_text("").split("\n")]
+        text = "\n\n".join(ln for ln in lines if ln and not self._AD.search(unicodedata.normalize("NFKC", ln)))
+        if len(text) < 200:
+            raise ValueError("Nội dung chương twkan quá ngắn hoặc trống.")
+        return title, text
+
+
 def _host_in(url: str, domains: tuple[str, ...]) -> bool:
     host = (urlparse(url).hostname or "").lower()
     return any(host == d or host.endswith("." + d) for d in domains)
@@ -394,13 +480,13 @@ SUPPORTED_SOURCES = [
     {"name": "Mê Truyện Chữ", "url": "https://metruyenchu.com.vn/", "language": "vi"},
     {"name": "Wetruyen", "url": "https://wetruyen.com/", "language": "vi"},
     {"name": "Truyện Hoàn", "url": "https://truyenhoan.com/", "language": "vi"},
-    {"name": "Dịch Tiếng Hoa", "url": "https://dichtienghoa.net/", "language": "vi", "note": "cần xác minh Cloudflare"},
     {"name": "长锦小说 (Changjin)", "url": "https://m.changjin.org/", "language": "zh"},
     {"name": "小说时光 (Xstime)", "url": "https://m.xstime.com/", "language": "zh"},
     {"name": "小说之家 (Xszj)", "url": "https://xszj.org/", "language": "zh"},
+    {"name": "台灣小說網 (Twkan)", "url": "https://twkan.com/", "language": "zh"},
 ]
 
-ADAPTERS: list[SourceAdapter] = [ChangjinAdapter(), XstimeAdapter(), XszjAdapter(), WetruyenAdapter(),
+ADAPTERS: list[SourceAdapter] = [ChangjinAdapter(), XstimeAdapter(), XszjAdapter(), TwkanAdapter(), WetruyenAdapter(),
                                  MetruyenchuAdapter(), GenericSourceAdapter()]
 
 
