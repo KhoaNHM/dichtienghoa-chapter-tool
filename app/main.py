@@ -62,6 +62,10 @@ def ensure_schema() -> None:
         for col, decl in wanted.items():
             if col not in have:
                 conn.exec_driver_sql(f"ALTER TABLE books ADD COLUMN {col} {decl}")
+        vhave = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(visits)").fetchall()}
+        for col in ("ip", "country"):
+            if vhave and col not in vhave:
+                conn.exec_driver_sql(f"ALTER TABLE visits ADD COLUMN {col} TEXT DEFAULT ''")
 
 
 @asynccontextmanager
@@ -810,7 +814,9 @@ def put_edited(book_id: str, chapter_id: str, req: EditedBody):
 
 CLAUDE_IN, CLAUDE_OUT, CLAUDE_LOG = DATA / "claude_in", DATA / "claude_out", DATA / "claude_run.log"
 _claude_proc: "subprocess.Popen | None" = None
-CLAUDE_BATCH = max(1, int(os.environ.get("CLAUDE_BATCH", "8")))
+CLAUDE_CHUNK = max(1, int(os.environ.get("CLAUDE_CHUNK", "8")))  # số chương mỗi phiên claude (phiên ngắn, ít hỏng)
+CLAUDE_DEFAULT_RUN, CLAUDE_MAX_RUN = 100, 500                      # số chương mỗi lần bấm: mặc định / tối đa
+_claude_state = {"active": False, "done": 0, "total": 0, "stop": False}
 
 
 def ingest_claude_out() -> int:
@@ -901,53 +907,11 @@ def _save_last(state: str, message: str, ingested: int = 0) -> None:
                                        "at": utcnow().isoformat()}, ensure_ascii=False), encoding="utf-8")
 
 
-async def _claude_waiter(proc, log_offset: int) -> None:
-    code = await asyncio.to_thread(proc.wait)
-    n = await asyncio.to_thread(ingest_claude_out)
-    try:
-        with open(CLAUDE_LOG, "rb") as fh:
-            fh.seek(log_offset)
-            text = fh.read().decode("utf-8", "replace")
-    except OSError:
-        text = ""
-    state, msg = classify_claude_output(text, code)
-    if state == "ok" and n == 0:
-        state, msg = "error", "Claude chạy xong nhưng không tạo bản dịch nào (xem data/claude_run.log)."
-    _save_last(state, msg, n)
-    _login_cache["info"] = None  # đọc lại trạng thái đăng nhập sau mỗi lần chạy
-
-
-@app.get("/api/claude-run")
-def claude_run_status():
-    running = _claude_proc is not None and _claude_proc.poll() is None
-    try:
-        last = json.loads(CLAUDE_LAST.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        last = None
-    info = claude_login_info()
-    return {"running": running, "pending": len(claude_queue()), "available": bool(shutil.which("claude")),
-            "login": info, "login_warning": login_problem(info), "last": last}
-
-
-@app.post("/api/claude-run")
-async def claude_run():
-    """Mở một phiên Claude Code không đầu để xử lý hàng chờ. Chỉ có quyền Read/Write, không Bash, không mạng."""
-    global _claude_proc
-    if _claude_proc is not None and _claude_proc.poll() is None:
-        raise HTTPException(409, "Claude đang xử lý hàng chờ")
+def _claude_spawn(items: list[dict]):
     exe = shutil.which("claude")
-    if not exe:
-        raise HTTPException(400, "Không tìm thấy lệnh 'claude' trên máy")
-    problem = login_problem(claude_login_info(force=True))
-    if problem and problem == AUTH_MSG:
-        _save_last("auth", AUTH_MSG)
-        raise HTTPException(401, AUTH_MSG)
-    queue = claude_queue()[:CLAUDE_BATCH]
-    if not queue:
-        raise HTTPException(400, "Hàng chờ trống")
     CLAUDE_IN.mkdir(parents=True, exist_ok=True)
     CLAUDE_OUT.mkdir(parents=True, exist_ok=True)
-    (CLAUDE_IN / "queue.json").write_text(json.dumps(queue, ensure_ascii=False, indent=1), encoding="utf-8")
+    (CLAUDE_IN / "queue.json").write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
     prompt = (
         "Xử lý hàng chờ của app Văn Mạch. Đọc data/claude_in/queue.json (danh sách mục). Với MỖI mục:\n"
         "- Đọc raw_path (bản gốc tiếng Trung, dòng 1 là tiêu đề) và glossary_path nếu tồn tại (bảng 'Gốc=Dịch', BẮT BUỘC theo).\n"
@@ -960,17 +924,95 @@ async def claude_run():
         "Không sửa file nào khác. Xong thì trả lời một dòng: đã làm bao nhiêu chương."
     )
     cmd = [exe, "-p", prompt, "--allowedTools", "Read", "Write(data/claude_out/*)", "--output-format", "text"]
-    log = open(CLAUDE_LOG, "ab")
     log_offset = CLAUDE_LOG.stat().st_size if CLAUDE_LOG.exists() else 0
+    with open(CLAUDE_LOG, "ab") as log:
+        proc = subprocess.Popen(cmd, cwd=str(DATA.parent), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    return proc, log_offset
+
+
+async def _claude_driver(items: list[dict]) -> None:
+    """Xử lý `items` theo từng lượt CLAUDE_CHUNK chương (mỗi lượt một phiên claude mới). Dừng ngay khi gặp
+    lỗi đăng nhập/hết hạn mức; có thể dừng giữa chừng (sau lượt hiện tại)."""
+    global _claude_proc
+    st = _claude_state
+    st.update(active=True, done=0, total=len(items), stop=False)
+    ingested, state, msg = 0, "ok", ""
     try:
-        _claude_proc = subprocess.Popen(cmd, cwd=str(DATA.parent), stdout=log, stderr=subprocess.STDOUT,
-                                        stdin=subprocess.DEVNULL)
-    except OSError as exc:
-        raise HTTPException(500, f"Không chạy được lệnh claude: {exc}") from exc
+        for i in range(0, len(items), CLAUDE_CHUNK):
+            if st["stop"]:
+                state, msg = "stopped", f"Đã dừng theo yêu cầu sau {ingested}/{len(items)} chương."
+                break
+            _claude_proc, offset = await asyncio.to_thread(_claude_spawn, items[i:i + CLAUDE_CHUNK])
+            code = await asyncio.to_thread(_claude_proc.wait)
+            n = await asyncio.to_thread(ingest_claude_out)
+            ingested += n
+            st["done"] = ingested
+            try:
+                with open(CLAUDE_LOG, "rb") as fh:
+                    fh.seek(offset)
+                    text = fh.read().decode("utf-8", "replace")
+            except OSError:
+                text = ""
+            s_, m_ = classify_claude_output(text, code)
+            if s_ == "ok" and n == 0:
+                s_, m_ = "error", "Claude chạy xong nhưng không tạo bản dịch nào (xem data/claude_run.log)."
+            if s_ != "ok":
+                state, msg = s_, (f"{m_} (đã xong {ingested}/{len(items)} chương)" if ingested else m_)
+                break
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("claude driver failed")
+        state, msg = "error", f"Lỗi khi chạy Claude: {exc}"
     finally:
-        log.close()
-    add_task(_claude_waiter(_claude_proc, log_offset))
-    return {"started": len(queue)}
+        st["active"] = False
+        _save_last(state, msg, ingested)
+        _login_cache["info"] = None  # đọc lại trạng thái đăng nhập sau mỗi lần chạy
+
+
+@app.get("/api/claude-run")
+def claude_run_status():
+    running = _claude_state["active"]
+    try:
+        last = json.loads(CLAUDE_LAST.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        last = None
+    info = claude_login_info()
+    return {"running": running, "pending": len(claude_queue()), "available": bool(shutil.which("claude")),
+            "login": info, "login_warning": login_problem(info), "last": last,
+            "progress": {"done": _claude_state["done"], "total": _claude_state["total"]},
+            "default_count": CLAUDE_DEFAULT_RUN, "max_count": CLAUDE_MAX_RUN, "chunk": CLAUDE_CHUNK}
+
+
+class ClaudeRunRequest(BaseModel):
+    count: int = CLAUDE_DEFAULT_RUN
+
+
+@app.post("/api/claude-run")
+async def claude_run(req: ClaudeRunRequest | None = None):
+    """Xử lý tối đa `count` chương của hàng chờ bằng các phiên Claude Code không đầu (chỉ Read/Write, không Bash/mạng)."""
+    if _claude_state["active"]:
+        raise HTTPException(409, "Claude đang xử lý hàng chờ")
+    if not shutil.which("claude"):
+        raise HTTPException(400, "Không tìm thấy lệnh 'claude' trên máy")
+    problem = login_problem(claude_login_info(force=True))
+    if problem and problem == AUTH_MSG:
+        _save_last("auth", AUTH_MSG)
+        raise HTTPException(401, AUTH_MSG)
+    count = max(1, min(CLAUDE_MAX_RUN, (req.count if req else CLAUDE_DEFAULT_RUN) or CLAUDE_DEFAULT_RUN))
+    items = claude_queue()[:count]
+    if not items:
+        raise HTTPException(400, "Hàng chờ trống")
+    _claude_state.update(active=True, done=0, total=len(items), stop=False)  # chiếm chỗ ngay, chặn bấm đôi
+    add_task(_claude_driver(items))
+    return {"started": len(items), "sessions": -(-len(items) // CLAUDE_CHUNK)}
+
+
+@app.post("/api/claude-run/stop")
+def claude_stop():
+    """Dừng sau lượt (phiên) hiện tại; các chương đã xong vẫn được giữ."""
+    if not _claude_state["active"]:
+        raise HTTPException(400, "Claude không đang chạy")
+    _claude_state["stop"] = True
+    return {"stopping": True}
 
 
 @app.post("/api/claude-queue/ingest")

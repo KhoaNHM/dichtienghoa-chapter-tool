@@ -85,3 +85,5 @@ class Visit(Base):
     visitor: Mapped[str] = mapped_column(String(16), default="")
     bot: Mapped[str] = mapped_column(String(40), default="")  # rỗng = người; còn lại = tên bot
     ref: Mapped[str] = mapped_column(String(120), default="")  # host nguồn giới thiệu
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    country: Mapped[str] = mapped_column(String(8), default="")  # mã nước từ header Cloudflare

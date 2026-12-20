@@ -186,7 +186,10 @@ const jobPill = s => { const [l, c] = JOB_ST[s] || [s, 'p-mut']; return `<span c
 const RAW = { saved: ['Đã tải', 'p-ok'], pending: ['Chưa tải', 'p-mut'], failed: ['Lỗi tải', 'p-err'] };
 const EDIT = { saved: ['Đã dịch', 'p-ok'], pending: ['Chưa dịch', 'p-mut'], editing: ['Đang dịch', 'p-gold'], failed: ['Lỗi dịch', 'p-err'] };
 const pill = (m, s) => { const [l, c] = m[s] || [s, 'p-mut']; return `<span class="pill ${c}">${esc(l)}</span>`; };
-const isRunning = j => j.status === 'queued' || j.status === 'running';
+const isRunning = j => j.status === 'queued' || j.status === 'running' || j.status === 'waiting_claude';
+const STOP_TXT = { page_limit: 'Chạm giới hạn số trang quét (chưa chắc đã hết danh sách)', no_more_pagination_links: 'Đã quét hết danh sách chương',
+  discovery_error: 'Không tìm được danh sách chương', verification_required: 'Cần xác minh (Cloudflare)', fetch_errors: 'Một số chương tải lỗi',
+  source_disabled: 'Nguồn này đã tắt, không crawl' };
 
 let BOOKS = [];
 async function loadBooks() { BOOKS = await api('/api/books'); return BOOKS; }
@@ -261,7 +264,7 @@ function jobsHTML(jobs) {
       <a class="ttl ellip" href="#/book/${j.book_id}" style="color:#fff;min-width:0;flex:1">${esc(j.book_title || j.book_id)}</a></div>
       ${jobPill(j.status)}</div>
     ${j.total ? `<div class="row"><div class="bar ${j.status === 'done' || j.status === 'completed' ? 'ok' : ''}" style="flex:1"><i style="width:${j.percent}%"></i></div><span class="num">${j.completed}/${j.total}</span></div>` : ''}
-    <div class="cur ellip">${esc(j.stop_reason || j.current || '')}</div>
+    <div class="cur ellip">${esc(STOP_TXT[j.stop_reason] || j.stop_reason || j.current || '')}</div>
     <div class="row num" style="font-size:12px;justify-content:space-between"><span>${ago(j.updated_at || j.created_at)}</span>
       ${j.errors?.length ? `<details><summary style="cursor:pointer;color:var(--err)">${j.errors.length} lỗi</summary><div class="log" style="margin-top:8px;max-height:200px">${esc(j.errors.map(e => typeof e === 'string' ? e : JSON.stringify(e)).join('\n'))}</div></details>` : ''}</div>
   </div>`).join('');
@@ -365,7 +368,9 @@ async function viewBook(id) {
     </div>
     <div id="cqBar" class="row" style="margin-top:14px;gap:12px;align-items:center" hidden>
       <span>Hàng chờ Claude: <b id="cqN" class="num">0</b> chương</span>
+      <label class="lb" style="flex-direction:row;align-items:center;gap:6px">Xử lý<input class="in" id="cqCount" type="number" min="1" max="500" value="${LS.get('cqn', 100)}" style="width:80px">chương</label>
       <button class="btn" id="cqRun" type="button">Gọi Claude xử lý hàng chờ</button>
+      <button class="btn" id="cqStop" type="button" hidden>Dừng sau lượt này</button>
       <span id="cqMsg" style="color:var(--mut);font-size:12.5px"></span>
     </div>
     <div id="apiCfg" hidden style="margin-top:14px;border-top:1px solid var(--line,#2a2a33);padding-top:14px">
@@ -418,9 +423,12 @@ async function viewBook(id) {
     $('#cqBar').hidden = !(r.pending || r.running || bad); $('#cqN').textContent = r.pending;
     $('#cqRun').disabled = r.running || !r.available || !r.pending;
     $('#cqMsg').style.color = bad ? 'var(--err)' : 'var(--mut)';
-    $('#cqMsg').textContent = r.running ? 'Claude đang xử lý… (tốn token của gói Claude Code)' : (!r.available ? 'Không tìm thấy lệnh claude' : bad);
+    $('#cqCount').max = r.max_count; $('#cqCount').disabled = r.running; $('#cqStop').hidden = !r.running;
+    $('#cqMsg').textContent = r.running ? `Claude đang xử lý ${r.progress.done}/${r.progress.total} chương (mỗi phiên ${r.chunk} chương; tốn token gói Claude Code)` : (!r.available ? 'Không tìm thấy lệnh claude' : bad);
     if (r.running) setTimeout(cqRefresh, 5000); } catch {} };
-  $('#cqRun').onclick = async () => { try { const r = await api('/api/claude-run', {}); toast(`Claude bắt đầu xử lý ${r.started} chương`); cqRefresh(); } catch (e) { toast(e.message, true); cqRefresh(); } };
+  $('#cqCount').oninput = e => LS.set('cqn', +e.target.value || 100);
+  $('#cqStop').onclick = async () => { try { await api('/api/claude-run/stop', {}); toast('Sẽ dừng sau phiên hiện tại'); } catch (e) { toast(e.message, true); } };
+  $('#cqRun').onclick = async () => { try { const r = await api('/api/claude-run', { count: +$('#cqCount').value || 100 }); toast(`Claude bắt đầu xử lý ${r.started} chương (${r.sessions} phiên)`); cqRefresh(); } catch (e) { toast(e.message, true); cqRefresh(); } };
   cqRefresh();
   pv.onchange = () => { LS.set('prov', pv.value); fill(); syncProv(); };
   
@@ -656,6 +664,23 @@ async function viewTraffic(days = 30) {
     </div>
   </div>`;
   $$('[data-d]').forEach(b => b.onclick = () => viewTraffic(+b.dataset.d));
+  $app.insertAdjacentHTML('beforeend', `<div class="card" style="margin-top:20px"><h2>Khách gần đây
+    <label class="row num" style="margin-left:auto;font-size:13px;gap:6px"><input type="checkbox" id="vBots"> hiện bot</label></h2>
+    <div id="vBox"><div class="empty">Đang tải…</div></div></div>`);
+  const loadV = async () => {
+    let v;
+    try { v = await api('/api/visitors?limit=100&bots=' + $('#vBots').checked); }
+    catch (e) { $('#vBox').innerHTML = `<div class="empty">Lỗi: ${esc(e.message)} (nếu là Not Found thì cần restart server)</div>`; return; }
+    const tm = iso => iso ? new Date(iso).toLocaleString('vi', { hour12: false, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+    $('#vBox').innerHTML = (v.top_ips.length ? `<div class="num" style="font-size:12px;margin:4px 0">IP xem nhiều nhất 7 ngày</div>` + v.top_ips.map(x =>
+      `<div class="row" style="justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line)"><span class="num">${esc(x.ip)} ${esc(x.country)}</span><span class="num">${fmt(x.views)} lượt · ${tm(x.last)}</span></div>`).join('') +
+      '<div style="height:16px"></div>' : '') +
+      (v.recent.length ? `<div class="num" style="font-size:12px;margin:4px 0">100 lượt gần nhất</div>` + v.recent.map(x =>
+      `<div class="row" style="gap:12px;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px"><span class="num" style="flex:none;width:92px">${tm(x.ts)}</span>
+       <span class="num" style="flex:none;width:150px">${esc(x.ip)} ${esc(x.country)}</span><span class="ellip" style="min-width:0;flex:1">${esc(x.label)}${x.bot ? ' · ' + esc(x.bot) : ''}</span>
+       <span class="num ellip" style="flex:none;max-width:140px">${esc(x.ref)}</span></div>`).join('') : '<div class="empty">Chưa có lượt nào ghi IP (chỉ tính từ khi cập nhật).</div>');
+  };
+  $('#vBots').onchange = loadV; loadV();
 }
 
 /* -------- router -------- */

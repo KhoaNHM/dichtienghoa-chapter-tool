@@ -94,7 +94,8 @@ def record_visit(request: Request, path: str, ref: str = "") -> None:
     if ref_host == own or ref_host.endswith("vanmach.bid"):
         ref_host = ""
     with SessionLocal() as db:
-        db.add(Visit(ts=now, day=day, path=path[:300], visitor=vid, bot=bot_name(ua), ref=ref_host))
+        db.add(Visit(ts=now, day=day, path=path[:300], visitor=vid, bot=bot_name(ua), ref=ref_host,
+                    ip=client_ip(request)[:64], country=(request.headers.get("cf-ipcountry") or "")[:8]))
         db.commit()
 
 
@@ -241,6 +242,33 @@ def track(req: Track, request: Request):
         raise HTTPException(400, "path không hợp lệ")
     record_visit(request, p, req.ref)
     return Response(status_code=204)
+
+
+@router.get("/api/visitors")
+def visitors(limit: int = 100, bots: bool = False):
+    """Lượt truy cập gần đây kèm IP; gộp thêm top IP trong 7 ngày."""
+    limit = max(1, min(limit, 500))
+    week = (datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat()
+    cond = Visit.bot != "" if bots else Visit.bot == ""
+    with SessionLocal() as db:
+        books = {k: clean_title(v) for k, v in db.execute(select(Book.id, Book.title)).all()}
+
+        def label(path: str) -> str:
+            parts = [x for x in path.strip("/").split("/") if x]
+            if not parts or parts == ["v2"]:
+                return "Trang chủ"
+            bid = split_ref(parts[1]) if parts[0] in ("book", "truyen", "read") and len(parts) > 1 else None
+            if bid in books:
+                return ("Đọc chương · " if parts[0] == "read" or len(parts) > 2 else "Truyện · ") + (books[bid] or bid)
+            return path
+        rows = db.scalars(select(Visit).where(cond).order_by(Visit.id.desc()).limit(limit)).all()
+        top = db.execute(select(Visit.ip, Visit.country, func.count().label("n"), func.max(Visit.ts))
+                         .where(Visit.day >= week, cond, Visit.ip != "").group_by(Visit.ip)
+                         .order_by(func.count().desc()).limit(15)).all()
+        return {"recent": [{"ts": v.ts.isoformat() if v.ts else None, "ip": v.ip or "—", "country": v.country,
+                            "label": label(v.path), "bot": v.bot, "ref": v.ref} for v in rows],
+                "top_ips": [{"ip": ip, "country": c, "views": n, "last": t.isoformat() if t else None}
+                            for ip, c, n, t in top]}
 
 
 @router.get("/api/analytics")
