@@ -14,6 +14,7 @@ openai
 curl_cffi
 playwright
 watchfiles
+pyjwt[crypto]
 
 # Tuỳ chọn: nd_fetch.py (tải truyện từ ~85 site TQ)
 # novel-downloader

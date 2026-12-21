@@ -29,7 +29,7 @@ from .db import DATA, Base, SessionLocal, engine
 from .editing import apply_glossary, polish, read_api_config, translate_title, write_api_config
 from .llm_monitor import router as llm_router
 from .models import Book, Chapter, Job, Watch, utcnow
-from . import seo
+from . import auth, seo
 
 ROOT = Path(__file__).resolve().parent.parent
 scheduler = AsyncIOScheduler(timezone="UTC")
@@ -84,6 +84,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Novel Editor", version="2.0", lifespan=lifespan)
+app.middleware("http")(auth.admin_guard)
 
 
 class ScanRequest(BaseModel):
@@ -923,7 +924,8 @@ def _claude_spawn(items: list[dict]):
         "mỗi đoạn cách nhau một dòng trống.\n"
         "Không sửa file nào khác. Xong thì trả lời một dòng: đã làm bao nhiêu chương."
     )
-    cmd = [exe, "-p", prompt, "--allowedTools", "Read", "Write(data/claude_out/*)", "--output-format", "text"]
+    cmd = [exe, "-p", prompt, "--allowedTools", "Read", "Write(data/claude_out/*)", "--output-format", "text",
+           "--no-session-persistence"]  # không lưu phiên xuống đĩa: xong là mất, khỏi dọn lịch sử
     log_offset = CLAUDE_LOG.stat().st_size if CLAUDE_LOG.exists() else 0
     with open(CLAUDE_LOG, "ab") as log:
         proc = subprocess.Popen(cmd, cwd=str(DATA.parent), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
