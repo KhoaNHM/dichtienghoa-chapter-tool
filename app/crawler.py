@@ -389,7 +389,7 @@ async def discover(start_url: str, max_pages: int = 500, on_status: StatusCallba
     chapters: dict[str, Link] = {}
     fetch_errors: list[str] = []
     book_title = ""
-    stop_reason = "page_limit"
+    stop_reason = "no_more_pagination_links"  # chỉ thành page_limit khi thật sự chạm max_pages (xem sau vòng lặp)
     while queue and len(visited) < max_pages:
         url = queue.pop(0)
         if url in visited:

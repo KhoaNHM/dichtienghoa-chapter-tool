@@ -744,8 +744,15 @@ def list_chapters(book_id: str):
 
 @app.post("/api/books/{book_id}/edit")
 async def edit(book_id: str, req: EditRequest):
-    if req.provider not in {"fpt", "claude"}:
-        raise HTTPException(400, "Nguồn dịch phải là fpt hoặc claude")
+    if req.provider not in {"fpt", "claude", "codex"}:
+        raise HTTPException(400, "Nguồn dịch phải là fpt, claude hoặc codex")
+    if req.provider == "codex":
+        if not shutil.which("codex"):
+            raise HTTPException(400, "Không tìm thấy lệnh 'codex' trên máy")
+        if codex_login_ok() is False:
+            raise HTTPException(401, "Codex chưa đăng nhập. Mở terminal chạy: codex login rồi bấm lại.")
+        if _claude_state["active"]:
+            raise HTTPException(409, "Đang có lượt xử lý hàng chờ khác, chờ nó xong rồi thử lại")
     with SessionLocal() as db:
         book = db.get(Book, book_id)
         if not book:
@@ -761,6 +768,18 @@ async def edit(book_id: str, req: EditRequest):
             db.commit()
             _queue_add([{"chapter_id": c, "job_id": job.id} for c in valid])
             return {"job_id": job.id, "queued_for_claude": len(valid)}
+        if req.provider == "codex":
+            job.status = "waiting_claude"
+            job.current = "Codex đang dịch"
+            db.commit()
+            _queue_add([{"chapter_id": c, "job_id": job.id} for c in valid])
+            mine = set(valid)
+            items = [x for x in claude_queue() if x["chapter_id"] in mine][:CLAUDE_MAX_RUN]
+            if not items:
+                raise HTTPException(400, "Không có chương nào cần dịch")
+            _claude_state.update(active=True, done=0, total=len(items), stop=False)
+            add_task(_claude_driver(items, "codex"))
+            return {"job_id": job.id, "started": len(items), "engine": "codex"}
     add_task(run_edit(job.id, book_id, list(valid), req.provider, req.model, req.target_language, req.review))
     return {"job_id": job.id}
 
@@ -830,7 +849,7 @@ def put_edited(book_id: str, chapter_id: str, req: EditedBody):
             if job:
                 job.completed += 1
                 if job.completed >= job.total or not any(x.get("job_id") == job.id for x in q if x["chapter_id"] != chapter_id):
-                    job.status, job.current = "completed", "Claude đã dịch xong"
+                    job.status, job.current = "completed", "Đã dịch xong (Claude/Codex)"
         db.commit()
     return {"ok": True}
 
@@ -864,10 +883,11 @@ def ingest_claude_out() -> int:
 
 
 CLAUDE_LAST = DATA / "claude_last.json"
+ENGINE_NAME = {"claude": "Claude", "codex": "Codex"}
 LOGIN_WARN_HOURS = 48
 _login_cache: dict = {"at": 0.0, "info": None}
 AUTH_MSG = "Phiên đăng nhập Claude đã hết hạn hoặc chưa đăng nhập. Mở terminal chạy: claude auth login (hoặc claude setup-token) rồi bấm lại."
-_AUTH_PATTERNS = ("not logged in", "please run /login", "failed to authenticate", "oauth session expired",
+_AUTH_PATTERNS = ("401 unauthorized", "please log in", "codex login", "not logged in", "please run /login", "failed to authenticate", "oauth session expired",
                   "oauth token", "authentication_error", "invalid api key", "api error: 401", "http 401")
 _LIMIT_PATTERNS = ("usage limit", "limit reached", "rate limit", "rate_limit", "api error: 429", "overloaded", "quota")
 
@@ -914,6 +934,26 @@ def claude_login_info(force: bool = False) -> dict | None:
     return info
 
 
+def codex_login_ok() -> bool | None:
+    """Codex đã đăng nhập chưa (cache 5 phút). None = không kiểm tra được."""
+    import time
+    now = time.time()
+    c = _login_cache.setdefault("codex", (0.0, None))
+    if c[1] is not None and now - c[0] < 300:
+        return c[1]
+    exe = shutil.which("codex")
+    if not exe:
+        return None
+    try:
+        r = subprocess.run([exe, "login", "status"], capture_output=True, text=True, encoding="utf-8",
+                           timeout=25, stdin=subprocess.DEVNULL)
+        ok = r.returncode == 0 and "logged in" in (r.stdout + r.stderr).lower() and "not logged" not in (r.stdout + r.stderr).lower()
+    except Exception:  # noqa: BLE001
+        return None
+    _login_cache["codex"] = (now, ok)
+    return ok
+
+
 def login_problem(info: dict | None) -> str:
     """Chuỗi cảnh báo (rỗng nếu ổn)."""
     if not info:
@@ -930,8 +970,8 @@ def _save_last(state: str, message: str, ingested: int = 0) -> None:
                                        "at": utcnow().isoformat()}, ensure_ascii=False), encoding="utf-8")
 
 
-def _claude_spawn(items: list[dict]):
-    exe = shutil.which("claude")
+def _claude_spawn(items: list[dict], engine: str = "claude"):
+    exe = shutil.which("codex" if engine == "codex" else "claude")
     CLAUDE_IN.mkdir(parents=True, exist_ok=True)
     CLAUDE_OUT.mkdir(parents=True, exist_ok=True)
     (CLAUDE_IN / "queue.json").write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -946,15 +986,28 @@ def _claude_spawn(items: list[dict]):
         "mỗi đoạn cách nhau một dòng trống.\n"
         "Không sửa file nào khác. Xong thì trả lời một dòng: đã làm bao nhiêu chương."
     )
+    log_offset = CLAUDE_LOG.stat().st_size if CLAUDE_LOG.exists() else 0
+    if engine == "codex":
+        # Prompt qua stdin (shim .cmd trên Windows làm hỏng prompt nhiều dòng). --ephemeral: không lưu phiên.
+        # sandbox workspace-write: chỉ ghi được trong thư mục dự án, không ra mạng.
+        cmd = [exe, "exec", "--ephemeral", "--skip-git-repo-check", "-s", "workspace-write",
+               "-C", str(DATA.parent), "-"]
+        with open(CLAUDE_LOG, "ab") as log:
+            proc = subprocess.Popen(cmd, cwd=str(DATA.parent), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
+        try:
+            proc.stdin.write(prompt.encode("utf-8"))
+            proc.stdin.close()
+        except OSError:
+            pass
+        return proc, log_offset
     cmd = [exe, "-p", prompt, "--allowedTools", "Read", "Write(data/claude_out/*)", "--output-format", "text",
            "--no-session-persistence"]  # không lưu phiên xuống đĩa: xong là mất, khỏi dọn lịch sử
-    log_offset = CLAUDE_LOG.stat().st_size if CLAUDE_LOG.exists() else 0
     with open(CLAUDE_LOG, "ab") as log:
         proc = subprocess.Popen(cmd, cwd=str(DATA.parent), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     return proc, log_offset
 
 
-async def _claude_driver(items: list[dict]) -> None:
+async def _claude_driver(items: list[dict], engine: str = "claude") -> None:
     """Xử lý `items` theo từng lượt CLAUDE_CHUNK chương (mỗi lượt một phiên claude mới). Dừng ngay khi gặp
     lỗi đăng nhập/hết hạn mức; có thể dừng giữa chừng (sau lượt hiện tại)."""
     global _claude_proc
@@ -966,7 +1019,7 @@ async def _claude_driver(items: list[dict]) -> None:
             if st["stop"]:
                 state, msg = "stopped", f"Đã dừng theo yêu cầu sau {ingested}/{len(items)} chương."
                 break
-            _claude_proc, offset = await asyncio.to_thread(_claude_spawn, items[i:i + CLAUDE_CHUNK])
+            _claude_proc, offset = await asyncio.to_thread(_claude_spawn, items[i:i + CLAUDE_CHUNK], engine)
             code = await asyncio.to_thread(_claude_proc.wait)
             n = await asyncio.to_thread(ingest_claude_out)
             ingested += n
@@ -979,13 +1032,13 @@ async def _claude_driver(items: list[dict]) -> None:
                 text = ""
             s_, m_ = classify_claude_output(text, code)
             if s_ == "ok" and n == 0:
-                s_, m_ = "error", "Claude chạy xong nhưng không tạo bản dịch nào (xem data/claude_run.log)."
+                s_, m_ = "error", f"{ENGINE_NAME[engine]} chạy xong nhưng không tạo bản dịch nào (xem data/claude_run.log)."
             if s_ != "ok":
                 state, msg = s_, (f"{m_} (đã xong {ingested}/{len(items)} chương)" if ingested else m_)
                 break
     except Exception as exc:  # noqa: BLE001
         logger.exception("claude driver failed")
-        state, msg = "error", f"Lỗi khi chạy Claude: {exc}"
+        state, msg = "error", f"Lỗi khi chạy {ENGINE_NAME[engine]}: {exc}"
     finally:
         st["active"] = False
         _save_last(state, msg, ingested)
@@ -1001,6 +1054,7 @@ def claude_run_status():
         last = None
     info = claude_login_info()
     return {"running": running, "pending": len(claude_queue()), "available": bool(shutil.which("claude")),
+            "codex": {"available": bool(shutil.which("codex")), "logged_in": codex_login_ok()},
             "login": info, "login_warning": login_problem(info), "last": last,
             "progress": {"done": _claude_state["done"], "total": _claude_state["total"]},
             "default_count": CLAUDE_DEFAULT_RUN, "max_count": CLAUDE_MAX_RUN, "chunk": CLAUDE_CHUNK}
@@ -1008,6 +1062,7 @@ def claude_run_status():
 
 class ClaudeRunRequest(BaseModel):
     count: int = CLAUDE_DEFAULT_RUN
+    engine: str = "claude"  # claude | codex
 
 
 @app.post("/api/claude-run")
@@ -1015,18 +1070,28 @@ async def claude_run(req: ClaudeRunRequest | None = None):
     """Xử lý tối đa `count` chương của hàng chờ bằng các phiên Claude Code không đầu (chỉ Read/Write, không Bash/mạng)."""
     if _claude_state["active"]:
         raise HTTPException(409, "Claude đang xử lý hàng chờ")
-    if not shutil.which("claude"):
-        raise HTTPException(400, "Không tìm thấy lệnh 'claude' trên máy")
-    problem = login_problem(claude_login_info(force=True))
-    if problem and problem == AUTH_MSG:
-        _save_last("auth", AUTH_MSG)
-        raise HTTPException(401, AUTH_MSG)
+    engine = (req.engine if req else "claude")
+    if engine not in ENGINE_NAME:
+        raise HTTPException(400, "engine phải là claude hoặc codex")
+    if not shutil.which(engine):
+        raise HTTPException(400, f"Không tìm thấy lệnh '{engine}' trên máy")
+    if engine == "codex":
+        _login_cache["codex"] = (0.0, None)
+        if codex_login_ok() is False:
+            msg = "Codex chưa đăng nhập. Mở terminal chạy: codex login rồi bấm lại."
+            _save_last("auth", msg)
+            raise HTTPException(401, msg)
+    else:
+        problem = login_problem(claude_login_info(force=True))
+        if problem and problem == AUTH_MSG:
+            _save_last("auth", AUTH_MSG)
+            raise HTTPException(401, AUTH_MSG)
     count = max(1, min(CLAUDE_MAX_RUN, (req.count if req else CLAUDE_DEFAULT_RUN) or CLAUDE_DEFAULT_RUN))
     items = claude_queue()[:count]
     if not items:
         raise HTTPException(400, "Hàng chờ trống")
     _claude_state.update(active=True, done=0, total=len(items), stop=False)  # chiếm chỗ ngay, chặn bấm đôi
-    add_task(_claude_driver(items))
+    add_task(_claude_driver(items, engine))
     return {"started": len(items), "sessions": -(-len(items) // CLAUDE_CHUNK)}
 
 
