@@ -83,8 +83,30 @@ async def lifespan(app: FastAPI):
     await browser_session.close()
 
 
-app = FastAPI(title="Novel Editor", version="2.0", lifespan=lifespan)
+app = FastAPI(title="Novel Editor", version="2.0", lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)  # không công khai schema API
 app.middleware("http")(auth.admin_guard)
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Strict-Transport-Security": "max-age=31536000",
+    # Trang dùng script/style inline và font Google; không nạp script từ nơi khác.
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                                "font-src https://fonts.gstatic.com; img-src 'self' data: https:; "
+                                "connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"),
+}
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    for key, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(key, value)
+    return response
 
 
 class ScanRequest(BaseModel):

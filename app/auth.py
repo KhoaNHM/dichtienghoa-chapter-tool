@@ -32,9 +32,9 @@ PUBLIC_POST = [re.compile(r"^/api/track$")]
 
 def is_public(method: str, path: str) -> bool:
     if method in ("GET", "HEAD"):
-        return any(p.match(path) for p in PUBLIC_GET)
+        return any(p.fullmatch(path) for p in PUBLIC_GET)
     if method == "POST":
-        return any(p.match(path) for p in PUBLIC_POST)
+        return any(p.fullmatch(path) for p in PUBLIC_POST)
     return False
 
 

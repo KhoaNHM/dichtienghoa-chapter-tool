@@ -6,6 +6,7 @@ import unicodedata
 import html
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -230,6 +231,24 @@ def chapter_page(book_id: str, chapter_id: str, request: Request):
 
 
 # ---------- thống kê lượt truy cập ----------
+_hits: dict[str, list[float]] = {}
+TRACK_LIMIT, TRACK_WINDOW = 60, 60.0  # tối đa 60 lượt/phút mỗi IP
+
+
+def rate_limited(key: str) -> bool:
+    now = time.monotonic()
+    if len(_hits) > 5000:  # dọn khoá cũ để không phình bộ nhớ
+        for k in [k for k, v in _hits.items() if not v or now - v[-1] > TRACK_WINDOW]:
+            _hits.pop(k, None)
+    bucket = [t for t in _hits.get(key, []) if now - t < TRACK_WINDOW]
+    if len(bucket) >= TRACK_LIMIT:
+        _hits[key] = bucket
+        return True
+    bucket.append(now)
+    _hits[key] = bucket
+    return False
+
+
 class Track(BaseModel):
     path: str
     ref: str = ""
@@ -240,6 +259,8 @@ def track(req: Track, request: Request):
     p = req.path.strip()
     if not p.startswith("/") or len(p) > 300:
         raise HTTPException(400, "path không hợp lệ")
+    if rate_limited(client_ip(request)):
+        raise HTTPException(429, "Quá nhiều yêu cầu")
     record_visit(request, p, req.ref)
     return Response(status_code=204)
 
