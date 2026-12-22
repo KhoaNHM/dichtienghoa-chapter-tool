@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Phase 2 of the zh->vi pivot: translate every cached Chinese chapter (raw_cn/) of book 2892
-DIRECTLY from Chinese to Vietnamese with qwen2.5, write to edited/<base>, mark edit_status='saved'
+DIRECTLY from Chinese to Vietnamese with the local model (Hy-MT3), write to edited/<base>, mark edit_status='saved'
 so the reader shows it. Resumable via a done-list. Overwrites old Hán-Việt edits.
 
 Tuning found empirically:
@@ -10,7 +10,7 @@ Tuning found empirically:
   prompt makes it echo the source hanzi. A compact name map fixes wrong Hán-Việt readings."""
 import json, os, re, sys, time, sqlite3, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from app.editing import _apply_replacements, _load_glossary
+from app.editing import DEFAULT_LOCAL_MODEL, _apply_replacements, _load_glossary, is_mt_model, mt_prompt
 
 BID = "27e5c7166bb8476baa5f08a6fb0e7a40"
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -22,7 +22,7 @@ LOG = os.path.join(ROOT, "data", "books", BID, "translate_cn_log.txt")
 os.makedirs(ED_DIR, exist_ok=True)
 
 OLLAMA = "http://127.0.0.1:11434/api/chat"
-MODEL = os.environ.get("LOCAL_AI_MODEL", "qwen2.5:7b-instruct")
+MODEL = os.environ.get("LOCAL_AI_MODEL", DEFAULT_LOCAL_MODEL)
 CHUNK = 600
 NUM_CTX = 4096
 NUM_PREDICT = 1300
@@ -44,6 +44,8 @@ SYSTEM = (
     "3. 只输出越南语译文，绝对不要输出任何中文汉字或拼音。"
 )
 
+TERMS = dict(re.findall(r"([\u4e00-\u9fff]+)=([^;。]+)", SYSTEM))
+
 
 def log(msg):
     with open(LOG, "a", encoding="utf-8") as f:
@@ -63,10 +65,14 @@ def chunk_cn(text):
 
 
 def _call(text, temp):
-    body = {"model": MODEL, "stream": False,
-            "messages": [{"role": "system", "content": SYSTEM},
-                         {"role": "user", "content": "翻译成越南语：\n\n" + text}],
-            "options": {"num_ctx": NUM_CTX, "num_predict": NUM_PREDICT, "temperature": temp}}
+    if is_mt_model(MODEL):
+        messages = [{"role": "user", "content": mt_prompt(text, "Vietnamese", TERMS)}]
+        options = {"num_ctx": NUM_CTX, "num_predict": 2000}
+    else:
+        messages = [{"role": "system", "content": SYSTEM},
+                    {"role": "user", "content": "翻译成越南语：\n\n" + text}]
+        options = {"num_ctx": NUM_CTX, "num_predict": NUM_PREDICT, "temperature": temp}
+    body = {"model": MODEL, "stream": False, "messages": messages, "options": options}
     req = urllib.request.Request(OLLAMA, data=json.dumps(body).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=600) as r:

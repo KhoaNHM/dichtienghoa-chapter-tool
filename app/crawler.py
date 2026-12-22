@@ -87,7 +87,8 @@ def parse_page(document: str, current_url: str, root_host: str) -> tuple[str, li
         has_chapter_signal = bool(CHAPTER_HINT.search(text) or re.search(r"(?:chapter|chap|episode|chương|第\d+章|\d+)", parsed.path, re.I) or text.strip().isdigit())
         if has_chapter_signal and len(parsed.path.strip("/").split("/")) >= 1 and absolute not in seen:
             seen.add(absolute)
-            chapters.append(Link(absolute, text[:500], int(idx_match.group(0)) if idx_match else 0))
+            digits = re.search(r"\d+", idx_match.group(0)) if idx_match else None
+            chapters.append(Link(absolute, text[:500], int(digits.group(0)) if digits else 0))
         label = (text + " " + a.get("rel", [""])[0]).strip()
         is_next = bool(NEXT_HINT.search(label)) or a.get("rel") == ["next"]
         is_page = bool(PAGINATION_HINT.search(label) or PAGINATION_HINT.search(href))
@@ -116,8 +117,11 @@ async def ai_classify_links(document: str, page_url: str, host: str) -> tuple[li
         candidates.append({"url": absolute, "text": " ".join(a.stripped_strings)[:160]})
     if not candidates:
         return [], []
+    # Model dịch (Hy-MT) phân loại link sai, trả danh sách thiếu chương -> cần model đa năng riêng.
+    model = os.environ.get("LOCAL_AI_LINK_MODEL")
+    if not model:
+        return [], []
     base = os.environ.get("LOCAL_AI_BASE_URL", "http://127.0.0.1:11434/v1")
-    model = os.environ.get("LOCAL_AI_MODEL", "qwen2.5:7b-instruct")
     client = AsyncOpenAI(base_url=base, api_key=os.environ.get("LOCAL_AI_API_KEY", "local"), timeout=45)
     prompt = ("Classify links from a novel website page. Return only JSON: "
               '{"chapters":[{"url":"...","title":"...","index":1}],"pagination":["..."]}. '

@@ -5,12 +5,10 @@
   `C:\Users\nghoa\AppData\Local\Programs\Python\Python312\python.exe`
 - Web app: `<python> web_app.py` → http://127.0.0.1:8765 (`run_dev.py` = hot-reload).
 - Console là cp1252: output tiếng Việt/Trung phải ghi ra file UTF-8, đừng print.
-- Model local: deepseek-r1:8b qua Ollama.
+- Model local: hy-mt3-7b (Hy-MT3-7B Q4_K_M, chuyên dịch) qua Ollama; prompt theo mẫu Hy-MT trong `app/editing.py`, không có system prompt.
 - Tốc độ crawl: env `NOVEL_CONCURRENCY` (mặc định 5) + `NOVEL_MIN_DELAY` (giây giữa request cùng host, mặc định 0.4). Changjin: 1 chương ≈ 3 request; 10/0.15 ≈ 1.9 ch/s, 16/0.1 ≈ 3.1 ch/s.
 
 ## Cấu trúc
-- `app/` — `main.py` (FastAPI), `crawler.py`, `sources.py` (adapter nguồn, vd. Changjin), `db.py`/`models.py` (SQLite `data/novel_editor.sqlite3`), `editing.py` (AI edit), `hanviet.py`, `spa.py`/`browser.py` (Playwright).
-- `web/index.html` (UI chính), `web/reader.html`.
 - `hanviet_tools.py` — `convert` / `scan` (đề xuất tên riêng, không tự sửa) / `merge` (gộp vào glossary, có backup).
 - `nd_fetch.py` — tải truyện qua thư viện novel-downloader (~85 site TQ, async) → ghi ra định dạng `truyen_CN_*`. `--list-sites` để xem site hỗ trợ. Không có changjin.
 - `glossary.json` — nguồn chuẩn cho tên riêng & thuật ngữ.

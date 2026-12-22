@@ -32,6 +32,19 @@ CHUNK_CHARS = max(1000, int(os.environ.get("NOVEL_EDIT_CHUNK_CHARS", "6000")))
 # with) — going higher just queues and can trigger timeouts. Tune with NOVEL_EDIT_WORKERS.
 MAX_WORKERS = max(1, int(os.environ.get("NOVEL_EDIT_WORKERS", "4")))
 
+DEFAULT_LOCAL_MODEL = "hy-mt3-7b"
+
+# Token điều khiển giả (<|eos|>…) nằm trong truyện làm Hy-MT dừng sớm và mất phần sau.
+_CONTROL_TOKEN_RE = re.compile(r"<\|[^|<>\n]{1,40}\|>")
+
+# Hy-MT chạy với num_ctx 4096: prompt + bản dịch của một đoạn phải nằm gọn trong đó.
+MT_CHUNK_CJK = 1100
+MT_CHUNK_VI = 3000
+MT_WORKERS = 2  # = OLLAMA_NUM_PARALLEL
+# Gửi tường minh: cổng /v1 của Ollama đặt temperature/top_p = 1.0 khi thiếu, đè lên Modelfile.
+MT_SAMPLING = {"temperature": 0.7, "top_p": 0.6, "max_tokens": 2800}
+_LANG_ZH = {"vietnamese": "越南语", "vi": "越南语", "tiếng việt": "越南语", "english": "英语", "en": "英语"}
+
 # Glossary of fixed term replacements + prompt hints. Lives at the project root by default;
 # edit it and re-run an edit to apply (no restart needed). Override with NOVEL_GLOSSARY_PATH.
 _GLOSSARY_PATH = os.environ.get(
@@ -130,26 +143,48 @@ def write_api_config(base_url: str, model: str, key: str | None) -> None:
                                    (key or "").strip() or old["key"]]) + "\n", encoding="utf-8")
 
 
-def _book_glossary(book_id: str) -> str:
+def _book_terms(book_id: str) -> dict[str, str]:
     """Bảng tên riêng của riêng từng truyện: data/books/<id>/glossary.txt, mỗi dòng 'Gốc=Dịch'."""
     if not book_id:
-        return ""
+        return {}
     try:
-        txt = (_ROOT / "data" / "books" / book_id / "glossary.txt").read_text(encoding="utf-8").strip()
+        txt = (_ROOT / "data" / "books" / book_id / "glossary.txt").read_text(encoding="utf-8")
     except OSError:
-        return ""
-    return ("\nTÊN RIÊNG & THUẬT NGỮ của truyện này — BẮT BUỘC dịch đúng như sau:\n" + txt[:8000]) if txt else ""
+        return {}
+    pairs = (line.split("=", 1) for line in txt.splitlines() if "=" in line)
+    return {k.strip(): v.strip() for k, v in pairs if k.strip() and v.strip()}
+
+
+def _book_glossary(terms: dict[str, str], text: str) -> str:
+    """Khối tên riêng cho system prompt: chỉ các tên có trong `text`, vì bảng có thể dài hàng trăm tên."""
+    used = "\n".join(f"{k}={v}" for k, v in terms.items() if k in text)
+    return f"\nTÊN RIÊNG & THUẬT NGỮ của truyện này — BẮT BUỘC dịch đúng như sau:\n{used}" if used else ""
 
 
 def has_cjk(text: str) -> bool:
     return bool(_CJK_RE.search(text))
 
 
+def is_mt_model(model: str) -> bool:
+    return "hy-mt" in model.lower()
+
+
+def mt_prompt(chunk: str, language: str, terms: dict[str, str]) -> str:
+    """Prompt theo đúng mẫu của Hy-MT (không system prompt); chỉ gửi tên riêng có trong đoạn."""
+    target = _LANG_ZH.get(language.strip().lower(), language)
+    if not has_cjk(chunk):
+        return (f"请将以下文本翻译为{target}。\n注意翻译的风格要严格符合"
+                f"【流畅自然的现代{target}网络小说】\n\n{chunk}")
+    used = "\n".join(f"{k} 翻译成 {v}" for k, v in terms.items() if k in chunk)
+    head = f"参考下面的翻译：\n{used}\n\n" if used else ""
+    return f"{head}将以下文本翻译为{target}，注意只需要输出翻译后的结果，不要额外解释：\n\n{chunk}"
+
+
 def _resolve(provider: str, model: str) -> tuple[str, str, str]:
     if provider == "local":
         base_url = os.environ.get("LOCAL_AI_BASE_URL", "http://127.0.0.1:11434/v1")
         api_key = os.environ.get("LOCAL_AI_API_KEY", "local")
-        model = model or os.environ.get("LOCAL_AI_MODEL", "qwen2.5:7b-instruct")
+        model = model or os.environ.get("LOCAL_AI_MODEL", DEFAULT_LOCAL_MODEL)
     elif provider == "fpt":
         cfg = read_api_config()
         if not cfg["key"] or not cfg["base_url"]:
@@ -197,17 +232,27 @@ def _chunk(text: str, limit: int) -> list[str]:
 
 def _edit_chunk(client: OpenAI, model: str, system: str, chunk: str, user: str,
                 index: int, total: int) -> str:
+    mt = is_mt_model(model)
+    messages = [{"role": "user", "content": user}]
+    if not mt:
+        messages.insert(0, {"role": "system", "content": system})
     last_error: Exception | None = None
     for attempt in range(_CHUNK_ATTEMPTS):
         try:
-            result = client.chat.completions.create(
-                model=model,
+            sampling = MT_SAMPLING if mt else {
                 # Escalate temperature per attempt to escape the "revert to Chinese" attractor;
                 # a fixed low temp tends to drift the same way every retry.
-                temperature=0.25 + 0.15 * attempt,
-                frequency_penalty=0.3,  # discourage the token-repeat loop that aborts generation
-                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-            )
+                "temperature": 0.25 + 0.15 * attempt,
+                "frequency_penalty": 0.3,  # discourage the token-repeat loop that aborts generation
+            }
+            result = client.chat.completions.create(model=model, messages=messages, **sampling)
+            if mt:
+                got = len([p for p in (result.choices[0].message.content or "").splitlines() if p.strip()])
+                want = len(chunk.split("\n\n"))
+                if want - got > max(1, want * 0.2):
+                    raise ValueError(f"Bản dịch thiếu đoạn ({got}/{want}).")
+            if result.choices[0].finish_reason == "length":
+                raise ValueError("AI dừng giữa chừng vì hết giới hạn token.")
             out = _THINK_RE.sub("", result.choices[0].message.content or "").strip()
             cjk = len(_CJK_RE.findall(out))
             if cjk > 4:
@@ -221,18 +266,27 @@ def _edit_chunk(client: OpenAI, model: str, system: str, chunk: str, user: str,
     raise ValueError(f"Biên tập thất bại ở phần {index + 1}/{total}: {last_error}")
 
 
-def polish(text: str, title: str, provider: str = "local", model: str = "qwen2.5:7b-instruct",
+def polish(text: str, title: str, provider: str = "local", model: str = "",
            target_language: str = "Vietnamese", book_id: str = "") -> str:
     base_url, api_key, model = _resolve(provider, model)
     # The OpenAI client is thread-safe (one underlying connection pool), so threads share it.
     client = OpenAI(base_url=base_url, api_key=api_key, timeout=180)
     replace, hint_block = _load_glossary()
-    system = SYSTEM_PROMPT.format(lang=target_language, glossary=hint_block + _book_glossary(book_id))
-    chunks = _chunk(text, CHUNK_CHARS)
+    mt = is_mt_model(model)
+    if mt:
+        text = _CONTROL_TOKEN_RE.sub("", text)
+        text = "\n\n".join(line.strip() for line in text.splitlines() if line.strip())
+        chunks = _chunk(text, MT_CHUNK_CJK if has_cjk(text) else MT_CHUNK_VI)
+    else:
+        chunks = _chunk(text, CHUNK_CHARS)
+    terms = _book_terms(book_id)
     total = len(chunks)
 
     def _run(index: int) -> str:
         chunk = chunks[index]
+        if mt:
+            return _edit_chunk(client, model, "", chunk, mt_prompt(chunk, target_language, terms), index, total)
+        system = SYSTEM_PROMPT.format(lang=target_language, glossary=hint_block + _book_glossary(terms, chunk))
         # Deliberately NOT sending the title: smaller models re-emit it as a translated
         # heading despite the "no title" rule, duplicating the title run_edit prepends.
         # Frame the task as an explicit Hán-Việt→Vietnamese rewrite ending on "Bản tiếng Việt:".
@@ -259,7 +313,7 @@ def polish(text: str, title: str, provider: str = "local", model: str = "qwen2.5
 
     # Chunks are independent; edit them concurrently but keep the original order on rejoin.
     # map() yields results in submission order and re-raises the first chunk's exception.
-    with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, total)) as pool:
+    with ThreadPoolExecutor(max_workers=min(MT_WORKERS if mt else MAX_WORKERS, total)) as pool:
         outputs = list(pool.map(_run, range(total)))
     return _apply_replacements("\n\n".join(outputs).strip(), replace)
 
@@ -270,12 +324,17 @@ def translate_title(title: str, provider: str, model: str, book_id: str = "") ->
         return title
     base_url, api_key, model = _resolve(provider, model)
     client = OpenAI(base_url=base_url, api_key=api_key, timeout=120)
+    terms = _book_terms(book_id)
     system = ("Dịch tiêu đề chương truyện mạng sang tiếng Việt, dạng 'Chương N: Tên chương' (N là số chương, "
-              "viết số Ả Rập). Chỉ xuất tiêu đề, không giải thích." + _book_glossary(book_id))
+              "viết số Ả Rập). Chỉ xuất tiêu đề, không giải thích." + _book_glossary(terms, title))
+    if is_mt_model(model):
+        request = {**MT_SAMPLING, "messages": [{"role": "user", "content": mt_prompt(title, "Vietnamese", terms)}]}
+    else:
+        request = {"temperature": 0.2,
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": title}]}
     for _ in range(3):
         out = _THINK_RE.sub("", client.chat.completions.create(
-            model=model, temperature=0.2,
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": title}],
+            model=model, **request,
         ).choices[0].message.content or "").strip().splitlines()[0:1]
         out = (out[0] if out else "").strip().strip('"')
         if out and not has_cjk(out):

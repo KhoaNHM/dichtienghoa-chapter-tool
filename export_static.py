@@ -53,8 +53,8 @@ def patch_index(html: str) -> str:
     html = replace_once(html, "api('/api/books')", "api('/data/books.json')")
     html = replace_once(html, "api(`/api/books/${id}/chapters`)", "api(`/data/books/${id}/chapters.json`)")
     html = replace_once(html, "api('/api/glossary')", "api('/data/glossary.json')")
-    html = replace_once(html, "fetch(`/api/books/${bid}/chapters/${cid}/${kind}`)",
-                        "fetch(`/data/books/${bid}/chapters/${cid}/${kind}.txt`)")
+    html = replace_once(html, "fetch(`/api/books/${bid}/chapters/${cid}/${kind}?t=${Date.now()}`",
+                        "fetch(`/data/books/${bid}/chapters/${cid}/${kind}.txt`")
     return html
 
 
@@ -77,6 +77,7 @@ def main() -> None:
     # Trang đọc
     html = (ROOT / "web" / "v2" / "index.html").read_text(encoding="utf-8")
     write(Path("index.html"), patch_index(html).encode("utf-8"))
+    write(Path("_redirects"), b"/truyen/* /index.html 200\n")  # URL thật /truyen/... do JS xử lý
 
     # Danh sách truyện + bìa (đổi đường dẫn bìa sang file tĩnh)
     books = get_json("/api/books").json()
@@ -84,7 +85,7 @@ def main() -> None:
         if b.get("cover"):
             r = client.get(b["cover"])
             if r.status_code == 200:
-                ext = Path(b["cover"]).suffix or ".bin"
+                ext = Path(b["cover"].split("?")[0]).suffix or ".bin"
                 # Bìa thường là .png/.jpg; lấy đuôi từ content-type nếu cần
                 ctype = r.headers.get("content-type", "")
                 if ctype.startswith("image/") and ctype.split("/")[1] in ("png", "jpeg", "jpg", "webp", "gif"):

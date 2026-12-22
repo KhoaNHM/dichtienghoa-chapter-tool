@@ -11,7 +11,7 @@ import io
 import zipfile
 import logging
 from logging.handlers import RotatingFileHandler
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -29,7 +29,7 @@ from .db import DATA, Base, SessionLocal, engine
 from .editing import apply_glossary, polish, read_api_config, translate_title, write_api_config
 from .llm_monitor import router as llm_router
 from .models import Book, Chapter, Job, Watch, utcnow
-from . import auth, seo
+from . import agent_run, auth, seo
 
 ROOT = Path(__file__).resolve().parent.parent
 scheduler = AsyncIOScheduler(timezone="UTC")
@@ -338,10 +338,21 @@ def _queue_load() -> list[dict]:
 
 
 def _queue_add(items: list[dict]) -> None:
-    q = _queue_load()
+    # Chương vừa dịch máy xong cần biên tập: thay mục "translate" cũ của nó bằng mục "review".
+    review = {x["chapter_id"] for x in items if x.get("kind") == "review"}
+    q = [x for x in _queue_load() if x["chapter_id"] not in review]
     have = {x["chapter_id"] for x in q}
     q += [x for x in items if x["chapter_id"] not in have]
     CLAUDE_QUEUE.write_text(json.dumps(q, ensure_ascii=False), encoding="utf-8")
+
+
+_local_lock = asyncio.Lock()  # GPU chỉ đủ cho một chương mỗi lúc
+
+
+def _chapter_body(content: str) -> str:
+    """Raw lưu dạng "tiêu đề\\n\\nnội dung": bỏ đoạn tiêu đề để model không dịch lại (tiêu đề được ghép riêng)."""
+    first_para, sep, rest = content.lstrip().partition("\n\n")
+    return rest if sep and len(first_para) <= 200 else content
 
 
 async def run_edit(job_id: str, book_id: str, chapter_ids: list[str], provider: str, model: str, target: str,
@@ -365,18 +376,13 @@ async def run_edit(job_id: str, book_id: str, chapter_ids: list[str], provider: 
             source_path = Path(chapter.raw_path)
             content = source_path.read_text(encoding="utf-8")
             title = chapter.title
-        # Raw files are stored as "title\n\nbody". Drop that first title paragraph so the
-        # model never re-translates it (we prepend our own cleaned title below). Match the
-        # raw's own first line, not chapter.title, which we may have rewritten via glossary.
-        body = content
-        first_para, sep, rest = content.lstrip().partition("\n\n")
-        if sep and len(first_para) <= 200:  # a title line, not a real paragraph
-            body = rest
+        body = _chapter_body(content)
         try:
             # Keep calls off the event loop; local inference can take minutes.
-            edited = await asyncio.to_thread(polish, body, title, provider, model, target, book_id)
-            if provider == "fpt":
-                title = await asyncio.to_thread(translate_title, title, provider, model, book_id)
+            async with _local_lock if provider == "local" else nullcontext():
+                edited = await asyncio.to_thread(polish, body, title, provider, model, target, book_id)
+                if provider in ("fpt", "local"):
+                    title = await asyncio.to_thread(translate_title, title, provider, model, book_id)
             # The title bypasses the model (it is prepended, not translated), so run it through
             # the glossary too — otherwise fixed terms stay raw in the title. [[glossary]]
             clean_title = apply_glossary(title)
@@ -418,9 +424,45 @@ async def run_edit(job_id: str, book_id: str, chapter_ids: list[str], provider: 
         db.commit()
         if review and done_ids:
             rj = create_job(db, book_id, "edit", len(done_ids))
-            rj.status, rj.current = "waiting_claude", "Chờ Claude biên tập bản dịch API"
+            rj.status, rj.current = "waiting_claude", "Chờ Claude biên tập bản dịch máy"
             db.commit()
             _queue_add([{"chapter_id": c, "job_id": rj.id, "kind": "review"} for c in done_ids])
+
+
+# Mỗi truyện chỉ một luồng dịch: job API/local giữ chỗ ở đây, lượt hàng chờ giữ chỗ trong _claude_state["books"].
+_editing_books: set[str] = set()
+
+
+def _translating(book_id: str) -> str:
+    """Mô tả luồng đang dịch truyện này, hoặc "" nếu rảnh."""
+    if book_id in _editing_books:
+        return "một job dịch API/local"
+    if _claude_state["active"] and book_id in _claude_state["books"]:
+        return f"lượt xử lý hàng chờ bằng {ENGINE_NAME[_claude_state['engine']]}"
+    return ""
+
+
+def _reset_editing(db, book_id: str | None = None) -> None:
+    """Chương kẹt ở "editing" khi job chết giữa chừng: trả về trạng thái trước đó để chọn dịch lại được."""
+    q = select(Chapter).where(Chapter.edit_status == "editing")
+    for ch in db.scalars(q.where(Chapter.book_id == book_id) if book_id else q):
+        ch.edit_status = "saved" if ch.polished_path else "pending"
+
+
+async def run_edit_exclusive(job_id: str, book_id: str, *args) -> None:
+    """run_edit cho truyện đã được giữ chỗ trong _editing_books; luôn trả chỗ, kể cả khi job hỏng."""
+    try:
+        await run_edit(job_id, book_id, *args)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("edit job %s failed", job_id)
+        with SessionLocal() as db:
+            job = db.get(Job, job_id)
+            if job:
+                job.status, job.current = "failed", f"Job dịch bị lỗi: {exc}"[:500]
+            _reset_editing(db, book_id)
+            db.commit()
+    finally:
+        _editing_books.discard(book_id)
 
 
 async def daily_check() -> None:
@@ -442,12 +484,13 @@ async def recover_jobs() -> None:
         for job in db.scalars(select(Job).where(Job.status.in_(["queued", "running"]))):
             job.status = "interrupted"
             job.current = "Tác vụ gián đoạn khi ứng dụng dừng; dùng kiểm tra lại để tiếp tục."
+        _reset_editing(db)
         db.commit()
 
 
 @app.get("/", response_class=HTMLResponse)
 def home():
-    return (ROOT / "web" / "v2" / "index.html").read_text(encoding="utf-8")
+    return seo.home_page()
 
 
 @app.middleware("http")
@@ -470,9 +513,9 @@ async def track_and_robots(request, call_next):
     if path.startswith(("/admin", "/api/")):
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
     elif request.method == "GET" and response.status_code == 200:
-        # Trang render sẵn (/truyen/...) luôn đếm; trang SPA (/, /v2) do beacon JS đếm, chỉ ghi bot ở đây.
+        # Người đọc do beacon JS (/api/track) đếm trên mọi trang; ở đây chỉ ghi bot để không đếm hai lần.
         is_bot = bool(seo.bot_name(request.headers.get("user-agent", "")))
-        if path.startswith("/truyen/") or (is_bot and path in ("/", "/v2")):
+        if is_bot and (path.startswith("/truyen/") or path in ("/", "/v2")):
             try:
                 await asyncio.to_thread(seo.record_visit, request, path, request.headers.get("referer", ""))
             except Exception:
@@ -483,7 +526,7 @@ async def track_and_robots(request, call_next):
 @app.get("/v2", response_class=HTMLResponse)
 def home_v2():
     # Bí danh cũ của trang đọc mới (nay là "/").
-    return (ROOT / "web" / "v2" / "index.html").read_text(encoding="utf-8")
+    return seo.home_page()
 
 
 @app.get("/admin", response_class=HTMLResponse)
@@ -497,13 +540,28 @@ def list_sources():
     return SUPPORTED_SOURCES
 
 
+def _queue_view(job: Job, queue: list[dict]) -> dict:
+    """Tình trạng thật của job hàng chờ, tính từ hàng chờ thay vì nhãn ghi lúc bấm."""
+    if job.status != "waiting_claude":
+        return {}
+    left = sum(x["job_id"] == job.id for x in queue)
+    if not left:  # các chương còn lại đã được dịch bằng luồng khác
+        return {"status": "completed", "completed": job.total, "percent": 100, "current": "Không còn chương nào chờ dịch"}
+    active = _claude_state["active"] and job.id in _claude_state["jobs"]
+    done = max(job.completed, job.total - left)
+    return {"active": active, "completed": done, "percent": round(done * 100 / job.total) if job.total else 0,
+            "current": f"{ENGINE_NAME[_claude_state['engine']]} đang xử lý, còn {left} chương" if active
+            else f"Còn {left} chương, chưa chạy"}
+
+
 @app.get("/api/jobs")
 def list_jobs(limit: int = 30):
     limit = max(1, min(limit, 200))
     with SessionLocal() as db:
         jobs = db.scalars(select(Job).order_by(Job.created_at.desc()).limit(limit)).all()
         titles = dict(db.execute(select(Book.id, Book.title)).all())
-        return [{**job_payload(j), "book_title": titles.get(j.book_id, ""),
+        queue = claude_queue() if any(j.status == "waiting_claude" for j in jobs) else []
+        return [{**job_payload(j), **_queue_view(j, queue), "book_title": titles.get(j.book_id, ""),
                  "created_at": j.created_at.isoformat() if j.created_at else None,
                  "updated_at": j.updated_at.isoformat() if j.updated_at else None} for j in jobs]
 
@@ -615,11 +673,11 @@ def list_books():
         latest = {c.book_id: {"id": c.id, "index": c.chapter_index, "title": c.title}
                   for c in db.scalars(select(Chapter).join(latest_idx, (Chapter.book_id == latest_idx.c.book_id)
                                                            & (Chapter.chapter_index == latest_idx.c.mx)))}
-        return [{"id": b.id, "title": b.title or b.source_url, "url": b.source_url,
+        return [{"id": b.id, "path": seo.book_path(b), "title": b.title or b.source_url, "url": b.source_url,
                  "domain": b.domain, "ongoing": b.ongoing,
                  "author": b.author or "", "original_title": b.original_title or "",
                  "genres": [g.strip() for g in (b.genres or "").split(",") if g.strip()],
-                 "cover": f"/api/books/{b.id}/cover" if b.cover_path else None,
+                 "cover": seo.cover_path(b) or None,
                  "cover_url": b.cover_url or None,
                  "last_checked_at": b.last_checked_at.isoformat() if b.last_checked_at else None,
                  "next_check_at": b.next_check_at.isoformat() if b.next_check_at else None,
@@ -744,8 +802,8 @@ def list_chapters(book_id: str):
 
 @app.post("/api/books/{book_id}/edit")
 async def edit(book_id: str, req: EditRequest):
-    if req.provider not in {"fpt", "claude", "codex"}:
-        raise HTTPException(400, "Nguồn dịch phải là fpt, claude hoặc codex")
+    if req.provider not in {"local", "fpt", "claude", "codex"}:
+        raise HTTPException(400, "Nguồn dịch phải là local, fpt, claude hoặc codex")
     if req.provider == "codex":
         if not shutil.which("codex"):
             raise HTTPException(400, "Không tìm thấy lệnh 'codex' trên máy")
@@ -761,6 +819,10 @@ async def edit(book_id: str, req: EditRequest):
                       Chapter.id.in_(req.chapter_ids), Chapter.raw_status == "saved")).all()
         if not valid:
             raise HTTPException(400, "Chưa có bản gốc đã tải để biên tập")
+        # "claude" chỉ xếp hàng chờ, chưa dịch gì nên không cần chặn; lúc chạy hàng chờ mới kiểm tra.
+        busy = _translating(book_id) if req.provider != "claude" else ""
+        if busy:
+            raise HTTPException(409, f"Truyện này đang được dịch bởi {busy}. Chờ xong rồi bấm lại để khỏi dịch trùng.")
         job = create_job(db, book_id, "edit", len(valid))
         if req.provider == "claude":
             job.status = "waiting_claude"
@@ -777,10 +839,11 @@ async def edit(book_id: str, req: EditRequest):
             items = [x for x in claude_queue() if x["chapter_id"] in mine][:CLAUDE_MAX_RUN]
             if not items:
                 raise HTTPException(400, "Không có chương nào cần dịch")
-            _claude_state.update(active=True, done=0, total=len(items), stop=False)
+            _claude_state.update(active=True, engine="codex", books={book_id}, jobs={x["job_id"] for x in items}, done=0, total=len(items), stop=False)
             add_task(_claude_driver(items, "codex"))
             return {"job_id": job.id, "started": len(items), "engine": "codex"}
-    add_task(run_edit(job.id, book_id, list(valid), req.provider, req.model, req.target_language, req.review))
+    _editing_books.add(book_id)
+    add_task(run_edit_exclusive(job.id, book_id, list(valid), req.provider, req.model, req.target_language, req.review))
     return {"job_id": job.id}
 
 
@@ -814,6 +877,7 @@ def claude_queue():
             kind = it.get("kind", "translate")
             if ch and ch.raw_path and (kind == "review" or ch.edit_status != "saved"):
                 out.append({"chapter_id": ch.id, "book_id": ch.book_id, "index": ch.chapter_index, "kind": kind,
+                            "job_id": it.get("job_id"),
                             "title": ch.title, "raw_path": ch.raw_path,
                             "draft_path": ch.polished_path if kind == "review" else None,
                             "glossary_path": str(DATA / "books" / ch.book_id / "glossary.txt")})
@@ -858,7 +922,7 @@ CLAUDE_IN, CLAUDE_OUT, CLAUDE_LOG = DATA / "claude_in", DATA / "claude_out", DAT
 _claude_proc: "subprocess.Popen | None" = None
 CLAUDE_CHUNK = max(1, int(os.environ.get("CLAUDE_CHUNK", "8")))  # số chương mỗi phiên claude (phiên ngắn, ít hỏng)
 CLAUDE_DEFAULT_RUN, CLAUDE_MAX_RUN = 100, 500                      # số chương mỗi lần bấm: mặc định / tối đa
-_claude_state = {"active": False, "done": 0, "total": 0, "stop": False}
+_claude_state = {"active": False, "engine": "claude", "books": set(), "jobs": set(), "done": 0, "total": 0, "stop": False}
 
 
 def ingest_claude_out() -> int:
@@ -883,7 +947,7 @@ def ingest_claude_out() -> int:
 
 
 CLAUDE_LAST = DATA / "claude_last.json"
-ENGINE_NAME = {"claude": "Claude", "codex": "Codex"}
+ENGINE_NAME = {"claude": "Claude", "codex": "Codex", "local": "AI local"}
 LOGIN_WARN_HOURS = 48
 _login_cache: dict = {"at": 0.0, "info": None}
 AUTH_MSG = "Phiên đăng nhập Claude đã hết hạn hoặc chưa đăng nhập. Mở terminal chạy: claude auth login (hoặc claude setup-token) rồi bấm lại."
@@ -972,39 +1036,46 @@ def _save_last(state: str, message: str, ingested: int = 0) -> None:
 
 def _claude_spawn(items: list[dict], engine: str = "claude"):
     exe = shutil.which("codex" if engine == "codex" else "claude")
-    CLAUDE_IN.mkdir(parents=True, exist_ok=True)
-    CLAUDE_OUT.mkdir(parents=True, exist_ok=True)
-    (CLAUDE_IN / "queue.json").write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
-    prompt = (
-        "Xử lý hàng chờ của app Văn Mạch. Đọc data/claude_in/queue.json (danh sách mục). Với MỖI mục:\n"
-        "- Đọc raw_path (bản gốc tiếng Trung, dòng 1 là tiêu đề) và glossary_path nếu tồn tại (bảng 'Gốc=Dịch', BẮT BUỘC theo).\n"
-        "- kind='translate': dịch chương sang tiếng Việt. kind='review': đọc thêm draft_path (bản nháp của API) rồi biên tập: "
-        "sửa tên riêng sai, câu lủng củng, nghĩa sai/sót; giữ cái đúng.\n"
-        "- Bám sát gốc: số đoạn bằng đúng bản gốc, không thêm/bớt/đổi thứ tự, bỏ dòng quảng cáo/watermark của trang; "
-        "không còn chữ Hán; giữ từ Hán-Việt đặc trưng, văn mượt tự nhiên.\n"
-        "- Ghi kết quả vào data/claude_out/<chapter_id>.txt: dòng 1 = 'Chương N: Tên chương', dòng 2 trống, rồi nội dung, "
-        "mỗi đoạn cách nhau một dòng trống.\n"
-        "Không sửa file nào khác. Xong thì trả lời một dòng: đã làm bao nhiêu chương."
-    )
+    work = agent_run.prepare(items)
+    cmd = agent_run.command(engine, exe, work)
     log_offset = CLAUDE_LOG.stat().st_size if CLAUDE_LOG.exists() else 0
-    if engine == "codex":
-        # Prompt qua stdin (shim .cmd trên Windows làm hỏng prompt nhiều dòng). --ephemeral: không lưu phiên.
-        # sandbox workspace-write: chỉ ghi được trong thư mục dự án, không ra mạng.
-        cmd = [exe, "exec", "--ephemeral", "--skip-git-repo-check", "-s", "workspace-write",
-               "-C", str(DATA.parent), "-"]
-        with open(CLAUDE_LOG, "ab") as log:
-            proc = subprocess.Popen(cmd, cwd=str(DATA.parent), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
-        try:
-            proc.stdin.write(prompt.encode("utf-8"))
-            proc.stdin.close()
-        except OSError:
-            pass
-        return proc, log_offset
-    cmd = [exe, "-p", prompt, "--allowedTools", "Read", "Write(data/claude_out/*)", "--output-format", "text",
-           "--no-session-persistence"]  # không lưu phiên xuống đĩa: xong là mất, khỏi dọn lịch sử
     with open(CLAUDE_LOG, "ab") as log:
-        proc = subprocess.Popen(cmd, cwd=str(DATA.parent), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    return proc, log_offset
+        proc = subprocess.Popen(cmd, cwd=str(work), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
+    try:
+        proc.stdin.write(agent_run.prompt(engine, work).encode("utf-8"))
+        proc.stdin.close()
+    except OSError:
+        pass
+    return proc, log_offset, work
+
+
+async def _local_driver(items: list[dict]) -> None:
+    """Dịch `items` của hàng chờ bằng model local, từng chương một; chương lỗi được bỏ qua và giữ trong hàng chờ."""
+    st = _claude_state
+    st.update(active=True, engine="local", done=0, total=len(items), stop=False)
+    failed, state, msg, last_error = 0, "ok", "", ""
+    try:
+        for it in items:
+            if st["stop"]:
+                state, msg = "stopped", f"Đã dừng theo yêu cầu sau {st['done']}/{len(items)} chương."
+                break
+            try:
+                body = _chapter_body(Path(it["raw_path"]).read_text(encoding="utf-8"))
+                async with _local_lock:
+                    text = await asyncio.to_thread(polish, body, it["title"], "local", "", "Vietnamese", it["book_id"])
+                    title = await asyncio.to_thread(translate_title, it["title"], "local", "", it["book_id"])
+                put_edited(it["book_id"], it["chapter_id"], EditedBody(title=apply_glossary(title), text=text))
+                st["done"] += 1
+            except Exception as exc:  # noqa: BLE001 - một chương hỏng không chặn cả hàng chờ
+                logger.exception("local driver: chapter %s", it["chapter_id"])
+                failed, last_error = failed + 1, str(exc)
+                if failed >= 3 and not st["done"]:
+                    break
+        if state == "ok" and failed:
+            state, msg = "error", f"AI local lỗi {failed} chương (đã xong {st['done']}/{len(items)}): {last_error[:200]}"
+    finally:
+        st["active"] = False
+        _save_last(state, msg, st["done"])
 
 
 async def _claude_driver(items: list[dict], engine: str = "claude") -> None:
@@ -1012,15 +1083,21 @@ async def _claude_driver(items: list[dict], engine: str = "claude") -> None:
     lỗi đăng nhập/hết hạn mức; có thể dừng giữa chừng (sau lượt hiện tại)."""
     global _claude_proc
     st = _claude_state
-    st.update(active=True, done=0, total=len(items), stop=False)
+    st.update(active=True, engine=engine, done=0, total=len(items), stop=False)
     ingested, state, msg = 0, "ok", ""
     try:
-        for i in range(0, len(items), CLAUDE_CHUNK):
+        size = agent_run.session_size(engine, CLAUDE_CHUNK)
+        for i in range(0, len(items), size):
             if st["stop"]:
                 state, msg = "stopped", f"Đã dừng theo yêu cầu sau {ingested}/{len(items)} chương."
                 break
-            _claude_proc, offset = await asyncio.to_thread(_claude_spawn, items[i:i + CLAUDE_CHUNK], engine)
-            code = await asyncio.to_thread(_claude_proc.wait)
+            batch = items[i:i + size]
+            _claude_proc, offset, work = await asyncio.to_thread(_claude_spawn, batch, engine)
+            try:
+                code = await asyncio.to_thread(_claude_proc.wait)
+                await asyncio.to_thread(agent_run.collect, batch, work, CLAUDE_OUT, [read_api_config()["key"]])
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
             n = await asyncio.to_thread(ingest_claude_out)
             ingested += n
             st["done"] = ingested
@@ -1053,27 +1130,29 @@ def claude_run_status():
     except (OSError, ValueError):
         last = None
     info = claude_login_info()
-    return {"running": running, "pending": len(claude_queue()), "available": bool(shutil.which("claude")),
+    queue = claude_queue()
+    return {"running": running, "engine": _claude_state["engine"], "pending": len(queue),
+            "pending_local": sum(x["kind"] == "translate" for x in queue), "available": bool(shutil.which("claude")),
             "codex": {"available": bool(shutil.which("codex")), "logged_in": codex_login_ok()},
             "login": info, "login_warning": login_problem(info), "last": last,
             "progress": {"done": _claude_state["done"], "total": _claude_state["total"]},
-            "default_count": CLAUDE_DEFAULT_RUN, "max_count": CLAUDE_MAX_RUN, "chunk": CLAUDE_CHUNK}
+            "default_count": CLAUDE_DEFAULT_RUN, "max_count": CLAUDE_MAX_RUN, "chunk": agent_run.session_size(_claude_state["engine"], CLAUDE_CHUNK)}
 
 
 class ClaudeRunRequest(BaseModel):
     count: int = CLAUDE_DEFAULT_RUN
-    engine: str = "claude"  # claude | codex
+    engine: str = "claude"  # claude | codex | local
 
 
 @app.post("/api/claude-run")
 async def claude_run(req: ClaudeRunRequest | None = None):
-    """Xử lý tối đa `count` chương của hàng chờ bằng các phiên Claude Code không đầu (chỉ Read/Write, không Bash/mạng)."""
+    """Xử lý tối đa `count` chương của hàng chờ bằng Claude/Codex (thư mục tạm cô lập, xem agent_run) hoặc AI local."""
     if _claude_state["active"]:
-        raise HTTPException(409, "Claude đang xử lý hàng chờ")
+        raise HTTPException(409, "Đang có lượt xử lý hàng chờ khác")
     engine = (req.engine if req else "claude")
     if engine not in ENGINE_NAME:
-        raise HTTPException(400, "engine phải là claude hoặc codex")
-    if not shutil.which(engine):
+        raise HTTPException(400, "engine phải là claude, codex hoặc local")
+    if engine != "local" and not shutil.which(engine):
         raise HTTPException(400, f"Không tìm thấy lệnh '{engine}' trên máy")
     if engine == "codex":
         _login_cache["codex"] = (0.0, None)
@@ -1081,25 +1160,30 @@ async def claude_run(req: ClaudeRunRequest | None = None):
             msg = "Codex chưa đăng nhập. Mở terminal chạy: codex login rồi bấm lại."
             _save_last("auth", msg)
             raise HTTPException(401, msg)
-    else:
+    elif engine == "claude":
         problem = login_problem(claude_login_info(force=True))
         if problem and problem == AUTH_MSG:
             _save_last("auth", AUTH_MSG)
             raise HTTPException(401, AUTH_MSG)
     count = max(1, min(CLAUDE_MAX_RUN, (req.count if req else CLAUDE_DEFAULT_RUN) or CLAUDE_DEFAULT_RUN))
-    items = claude_queue()[:count]
-    if not items:
+    queue = claude_queue()
+    if engine == "local":  # model dịch không biên tập được bản nháp
+        queue = [x for x in queue if x["kind"] == "translate"]
+    if not queue:
         raise HTTPException(400, "Hàng chờ trống")
-    _claude_state.update(active=True, done=0, total=len(items), stop=False)  # chiếm chỗ ngay, chặn bấm đôi
-    add_task(_claude_driver(items, engine))
-    return {"started": len(items), "sessions": -(-len(items) // CLAUDE_CHUNK)}
+    items = [x for x in queue if x["book_id"] not in _editing_books][:count]  # truyện đang có job API/local: để lại hàng chờ
+    if not items:
+        raise HTTPException(409, "Các truyện trong hàng chờ đang được job API/local dịch. Chờ xong rồi bấm lại để khỏi dịch trùng.")
+    _claude_state.update(active=True, engine=engine, books={x["book_id"] for x in items}, jobs={x["job_id"] for x in items}, done=0, total=len(items), stop=False)  # chiếm chỗ ngay, chặn bấm đôi
+    add_task(_local_driver(items) if engine == "local" else _claude_driver(items, engine))
+    return {"started": len(items), "sessions": -(-len(items) // agent_run.session_size(engine, CLAUDE_CHUNK))}
 
 
 @app.post("/api/claude-run/stop")
 def claude_stop():
     """Dừng sau lượt (phiên) hiện tại; các chương đã xong vẫn được giữ."""
     if not _claude_state["active"]:
-        raise HTTPException(400, "Claude không đang chạy")
+        raise HTTPException(400, "Không có lượt nào đang chạy")
     _claude_state["stop"] = True
     return {"stopping": True}
 

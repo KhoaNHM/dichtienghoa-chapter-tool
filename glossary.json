@@ -1,16 +1,41 @@
 {
   "_help": "replace = thay the cung (tim-thay the, chac chan 100%, ap dung sau khi model dich). hints = goi y cho model (them vao prompt). Chinh sua file nay roi edit lai chuong la co hieu luc, khong can restart.",
+  "_ref_hanviet": "CONG CU SINH TEN RIENG TU DONG: dung tu dien Han-Viet Thieu Chuu de phien am ten rieng CN -> Han-Viet nhat quan. Lenh: `python hanviet_tools.py convert <chu Han>` (phien am nhanh); `python hanviet_tools.py scan --chapters A-B` (do ten rieng trong chuong CN, xuat data/hanviet/proposals.md de duyet); `python hanviet_tools.py merge data/hanviet/proposals.json` (gop vao muc replace o day). Huong dan day du: HUONG_DAN_HanViet.md. Thu vien: app/hanviet.py (ham to_hanviet, co OVERRIDES sua am chu da am).",
   "replace": {
     "nhĩ thuận": "thuận tai",
     "quỷ thời tiết": "thời tiết oi bức",
     "lư quyền sao": "Lư Quyền An",
     "lư quyền an": "Lư Quyền An",
-    "lư quyền": "Lư Quyền"
+    "lư quyền": "Lư Quyền",
+
+    "mạc phàm": "Mạc Phàm",
+    "mạc gia gia": "Mạc gia gia",
+    "nhị cáp": "Nhị Cáp",
+    "linh nhi": "Linh Nhi",
+    "tần trường sinh": "Tần Trường Sinh",
+    "vân nhu": "Vân Nhu",
+    "bạch yêu yêu": "Bạch Yêu Yêu",
+    "hồng bối ngô công": "Hồng Bối Ngô Công",
+    "thôn thiên": "Thôn Thiên",
+    "yêu linh sơn mạch": "Yêu Linh Sơn Mạch",
+    "hắc phong sơn": "Hắc Phong Sơn",
+    "ngũ độc thiên linh đan": "Ngũ Độc Thiên Linh Đan",
+    "tiên thiên linh quả": "Tiên Thiên Linh Quả",
+    "linh thú đại": "Linh Thú Đại",
+    "túy yêu hoàn": "Túy Yêu Hoàn",
+    "đoạn cốt tửu": "Đoạn Cốt Tửu"
   },
   "hints": {
     "耳顺 / nhĩ thuận": "điển cố chỉ tuổi 60 (Luận Ngữ), dịch thoát là 'tuổi sáu mươi, tai đã thuận'",
     "Hán Việt thô": "ưu tiên dịch sang tiếng Việt đời thường, rõ nghĩa",
     "Lư Quyền An": "tên riêng nhân vật (vị Tổng Tuần Giám) — GIỮ NGUYÊN, viết hoa cả 3 chữ, không dịch nghĩa; KHÔNG ghép trợ từ 'sao' vào tên",
-    "con đường (lỗi dịch 路数/路子/门路)": "Khi máy dịch chữ 路 thành 'con đường' nhưng KHÔNG phải lối đi vật lý thì phải dịch thoát theo nghĩa và sửa trật tự: võ học (路数) → 'đường kiếm/lộ kiếm/lộ số/cách ra chiêu' (vd 'xuất kiếm con đường' → 'đường xuất kiếm/lộ kiếm'); làm ăn-quan hệ (门路/路子) → 'mối/nguồn/cách xoay xở' (vd 'dược liệu con đường' → 'nguồn dược liệu'); con đường trừu tượng bị đảo ngữ ('võ đạo con đường') → 'con đường võ đạo'. Chỉ giữ 'con đường' khi đúng là đường đi thật."
+    "con đường (lỗi dịch 路数/路子/门路)": "Khi máy dịch chữ 路 thành 'con đường' nhưng KHÔNG phải lối đi vật lý thì phải dịch thoát theo nghĩa và sửa trật tự: võ học (路数) → 'đường kiếm/lộ kiếm/lộ số/cách ra chiêu' (vd 'xuất kiếm con đường' → 'đường xuất kiếm/lộ kiếm'); làm ăn-quan hệ (门路/路子) → 'mối/nguồn/cách xoay xở' (vd 'dược liệu con đường' → 'nguồn dược liệu'); con đường trừu tượng bị đảo ngữ ('võ đạo con đường') → 'con đường võ đạo'. Chỉ giữ 'con đường' khi đúng là đường đi thật.",
+
+    "吞天妖帝 (Thôn Thiên Yêu Đế)": "Truyện yêu-tu: NVC Mạc Phàm là con cóc trọng sinh. Giữ Hán-Việt cho tên riêng + thuật ngữ tu tiên; giọng văn hài, bỗ bã, giữ khẩu ngữ & tiếng chửi mức tương đương. Xem đầy đủ ở huong_dan_dich_ThonThienYeuDe.md.",
+    "莫凡 / Mạc Phàm": "tên NVC — GIỮ NGUYÊN, viết hoa. Tự xưng 莫爺爺='Mạc gia gia', 老子='lão tử'. 蛤蟆老爺='Cóc lão gia'.",
+    "吞天 / Thôn Thiên": "thần thông cốt lõi ('nuốt trời') — tên riêng, GIỮ NGUYÊN. 吞噬='thôn phệ' (nuốt/hấp thu), 化妖='hóa yêu'.",
+    "金錢幣 / Kim Tiền": "bảo vật đồng tiền vàng của Mạc Phàm, 複製='sao chép' vật phẩm. Dịch 'Kim Tiền' hoặc 'đồng tiền vàng', nhất quán.",
+    "cảnh giới yêu": "ladder bậc: 化妖(hóa yêu) → 妖王(Yêu Vương) → 大聖/聖王/聖子/聖尊(Đại Thánh/Thánh Vương/Thánh Tử/Thánh Tôn) → 天人(Thiên Nhân) → 妖帝(Yêu Đế). Giữ Hán-Việt viết hoa.",
+    "靈石 (乳白色石頭)": "đá trắng sữa phát sáng = 'Linh Thạch' (linh thạch), KHÔNG dịch thành 'đá trắng' trơn khi đang nói tới công năng tu luyện."
   }
 }

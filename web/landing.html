@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Văn Mạch — AI-assisted web fiction translation & reading</title>
+<meta name="description" content="Văn Mạch crawls web fiction chapters, drafts translations with AI, keeps names consistent with a terminology glossary, and serves a clean reader.">
+<style>
+  :root { --bg:#faf8f4; --fg:#1f1d1a; --muted:#6b665e; --accent:#b4532a; --card:#fff; --line:#e8e2d8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#16150f; --fg:#ece7dd; --muted:#a49d90; --accent:#e0874f; --card:#1f1d17; --line:#2e2b23; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); line-height:1.6; }
+  .wrap { max-width:960px; margin:0 auto; padding:0 24px; }
+  header { padding:20px 0; display:flex; justify-content:space-between; align-items:center; }
+  .logo { font-weight:700; font-size:20px; letter-spacing:.3px; }
+  .logo span { color:var(--accent); }
+  nav a { color:var(--muted); text-decoration:none; margin-left:20px; font-size:15px; }
+  nav a:hover { color:var(--fg); }
+  .hero { padding:72px 0 56px; }
+  .hero h1 { font-size:clamp(32px,5vw,48px); line-height:1.15; margin:0 0 18px; }
+  .hero p { font-size:19px; color:var(--muted); max-width:640px; margin:0 0 28px; }
+  .btn { display:inline-block; padding:12px 22px; border-radius:8px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600; }
+  .btn.ghost { background:transparent; color:var(--fg); border:1px solid var(--line); margin-left:10px; }
+  section { padding:48px 0; border-top:1px solid var(--line); }
+  h2 { font-size:26px; margin:0 0 24px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:22px; }
+  .card h3 { margin:0 0 8px; font-size:17px; }
+  .card p { margin:0; color:var(--muted); font-size:15px; }
+  .steps { counter-reset:s; list-style:none; padding:0; margin:0; }
+  .steps li { counter-increment:s; padding:14px 0 14px 48px; position:relative; border-bottom:1px solid var(--line); }
+  .steps li::before { content:counter(s); position:absolute; left:0; top:12px; width:32px; height:32px; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:14px; }
+  .steps b { display:block; }
+  .steps span { color:var(--muted); font-size:15px; }
+  .stack { display:flex; flex-wrap:wrap; gap:10px; }
+  .tag { border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:14px; color:var(--muted); }
+  footer { padding:32px 0 48px; color:var(--muted); font-size:14px; border-top:1px solid var(--line); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Văn <span>Mạch</span></div>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="https://doc.vanmach.bid/">Reader</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <h1>Translate long-form web fiction with AI —<br>and keep every name consistent.</h1>
+    <p>Văn Mạch is a translation workspace and reader for serialized Asian web fiction. It turns raw chapters into polished translations through an AI draft → human edit pipeline, backed by a living terminology glossary.</p>
+    <a class="btn" href="https://doc.vanmach.bid/">Open the reader</a>
+    <a class="btn ghost" href="#how">See how it works</a>
+  </div>
+
+  <section id="features">
+    <h2>Features</h2>
+    <div class="grid">
+      <div class="card"><h3>Source adapters</h3><p>Pluggable crawlers fetch catalogs and chapters from source sites, with pagination handling, rate limiting and resumable jobs.</p></div>
+      <div class="card"><h3>AI drafting</h3><p>Chapters are drafted by LLMs (local or hosted) paragraph-by-paragraph, so the translation stays aligned with the original.</p></div>
+      <div class="card"><h3>Terminology glossary</h3><p>Character names, places and techniques are locked in a glossary and enforced across hundreds of chapters. New names are proposed, never silently changed.</p></div>
+      <div class="card"><h3>Quality gates</h3><p>Every chapter is checked automatically before publishing: paragraph count must match the source, no untranslated characters, no injected ads.</p></div>
+      <div class="card"><h3>Editor workflow</h3><p>Drafts are marked as drafts until an editor revises them; the polished version replaces the draft in place.</p></div>
+      <div class="card"><h3>Clean reader</h3><p>A fast, mobile-friendly reading UI with dark mode, chapter navigation and reading progress.</p></div>
+    </div>
+  </section>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li><b>Crawl</b><span>Fetch the chapter list and raw text from the source adapter.</span></li>
+      <li><b>Draft</b><span>An LLM produces a first-pass translation aligned paragraph-by-paragraph.</span></li>
+      <li><b>Edit</b><span>An editor (human or a stronger model) refines style and applies the glossary.</span></li>
+      <li><b>Verify</b><span>Automated checks compare structure with the source and scan for leftovers.</span></li>
+      <li><b>Publish</b><span>The chapter goes live in the reader.</span></li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Built with</h2>
+    <div class="stack">
+      <span class="tag">Python · FastAPI</span><span class="tag">SQLite</span><span class="tag">Playwright</span>
+      <span class="tag">LLM APIs &amp; local models</span><span class="tag">Cloudflare</span>
+    </div>
+  </section>
+
+  <footer>© 2026 Văn Mạch · Independent project, Vietnam</footer>
+</div>
+</body>
+</html>

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!--SEO-->
 <title>Văn Mạch - Đọc truyện dịch Hán–Việt online</title>
 <meta name="description" content="Văn Mạch: đọc truyện tiên hiệp, huyền huyễn dịch tiếng Việt, giữ nguyên văn phong Hán–Việt, cập nhật chương mới liên tục.">
 <link rel="canonical" href="https://doc.vanmach.bid/">
@@ -13,6 +14,7 @@
 <meta property="og:url" content="https://doc.vanmach.bid/"><meta property="og:locale" content="vi_VN">
 <meta name="theme-color" content="#0b0c10">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Văn Mạch","url":"https://doc.vanmach.bid/","inLanguage":"vi"}</script>
+<!--/SEO-->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Noto+Serif:ital,wght@0,400;0,600;0,700;0,800;1,600&family=Noto+Serif+SC&family=Ma+Shan+Zheng&display=swap">
 <style>
@@ -146,10 +148,15 @@ h2.sec{margin:0;font-family:var(--serif);font-size:28px;color:#fff;font-weight:7
   .rhead .in{padding:8px 16px}
 }
 @media (max-width:420px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Nội dung render sẵn từ máy chủ, hiện trước khi JS chạy */
+.ssr{max-width:760px;margin:0 auto;padding:24px 20px 64px;font-family:var(--serif);font-size:18px;line-height:1.8}
+.ssr h1{font-size:30px;line-height:1.3;color:#fff}.ssr h2{font-size:22px}.ssr a{color:var(--gold)}
+.ssr .meta,.ssr .crumb{color:var(--mut);font-size:15px}.ssr .cover-img{float:right;width:150px;margin:0 0 12px 18px;border-radius:6px}
+.ssr ul{list-style:none;padding:0}.ssr li{padding:3px 0}.ssr .pager{display:flex;justify-content:space-between;gap:12px;margin:24px 0}
 </style>
 </head>
 <body>
-<div id="app"><div class="loading">Đang tải…</div></div>
+<div id="app"><!--SSR--><div class="loading">Đang tải…</div><!--/SSR--></div>
 <script>
 const $app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -161,6 +168,10 @@ const store = {
 const PALETTE = [['#5a3a10','#140a03'],['#1f3a6a','#070d1c'],['#5a1f2e','#14060a'],['#1f4a3e','#06130f'],['#3d2a66','#0d0818'],['#4a4a52','#101014']];
 const hash = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 const cjk = s => (String(s).match(/[一-鿿]/g) || []);
+
+// URL thật (không dùng #) để Google và mạng xã hội nhận đúng từng truyện/chương.
+const bookHref = b => b.path || `/truyen/${b.id}`;
+const readHref = (b, cid) => `${bookHref(b)}/${cid}`;
 
 let BOOKS = null, CHAPTERS = {}, GLOSS = null;
 function tidy(b) {
@@ -207,8 +218,8 @@ const chName = c => c.title || `Chương ${c.index}`;
 
 function header(active) {
   return `<header class="wrap top">
-    <a class="logo" href="#/"><i><span>文</span></i><b>Văn Mạch</b></a>
-    <nav class="nav"><a href="#/" class="${active === 'home' ? 'on' : ''}">Thư viện</a><a href="/admin" title="Thêm truyện, crawl, dịch AI">Quản lý</a></nav>
+    <a class="logo" href="/"><i><span>文</span></i><b>Văn Mạch</b></a>
+    <nav class="nav"><a href="/" class="${active === 'home' ? 'on' : ''}">Thư viện</a><a href="/admin" title="Thêm truyện, crawl, dịch AI">Quản lý</a></nav>
     <label class="search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#a9a7b8" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" placeholder="Tìm truyện…" aria-label="Tìm truyện" value="${esc(state.q)}"></label></header>`;
 }
@@ -249,23 +260,23 @@ async function viewHome() {
           ${(feat.genres || []).map(g => `<span class="chip g">${esc(g)}</span>`).join('')}
           ${feat.cn ? `<span class="chip">${esc(feat.cn)}</span>` : ''}<span class="chip">${esc(feat.domain)}</span></div>
         <div style="display:flex;align-items:center;gap:24px;flex-wrap:wrap;margin-top:8px">
-          ${nextCh ? `<a class="btn-gold" href="#/read/${feat.id}/${nextCh.id}">${prog ? 'Đọc tiếp' : 'Bắt đầu đọc'} · ${esc(chName(nextCh)).slice(0, 40)} <span aria-hidden="true">→</span></a>` : ''}
+          ${nextCh ? `<a class="btn-gold" href="${readHref(feat, nextCh.id)}">${prog ? 'Đọc tiếp' : 'Bắt đầu đọc'} · ${esc(chName(nextCh)).slice(0, 40)} <span aria-hidden="true">→</span></a>` : ''}
           ${prog ? `<div style="display:flex;flex-direction:column;gap:6px"><div style="font-size:13px;color:var(--mut)">Tiến độ · ${prog.pct}%</div><div class="bar" style="width:180px"><i style="width:${prog.pct}%"></i></div></div>` : ''}
         </div></div>
-      <a class="hero-cover" href="#/book/${feat.id}" style="flex:none;width:250px">${coverHTML(feat, 'lg')}</a>
+      <a class="hero-cover" href="${bookHref(feat)}" style="flex:none;width:250px">${coverHTML(feat, 'lg')}</a>
     </div>` : `<div class="wrap empty" style="position:relative">Chưa có truyện nào. Thêm truyện ở trang <a href="/admin">Quản lý</a>.</div>`}
   </section>
   <main class="wrap" style="padding-top:56px;padding-bottom:64px;display:flex;flex-direction:column;gap:56px">
     ${!q && hot.length ? `<section style="display:flex;flex-direction:column;gap:20px">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><h2 class="sec">Truyện hot</h2><span style="font-size:13px;color:var(--mut)">Xếp theo số chương đã dịch</span></div>
-      <div class="rail">${hot.map((b, k) => `<a class="hot" href="#/book/${b.id}"><div style="position:relative"><span class="rk" aria-hidden="true">${k + 1}</span>${coverHTML(b)}</div>
+      <div class="rail">${hot.map((b, k) => `<a class="hot" href="${bookHref(b)}"><div style="position:relative"><span class="rk" aria-hidden="true">${k + 1}</span>${coverHTML(b)}</div>
         <div><div class="bt" style="font-weight:600;font-size:15px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">${esc(b.title)}</div>
         <div style="font-size:13px;color:var(--mut);margin-top:3px">${b.vi_count ? `${b.vi_count}/${b.chapter_count} chương VI` : `${b.chapter_count} chương · chưa dịch`}</div>
         <div class="bar" style="margin-top:8px;height:3px"><i style="width:${b.chapter_count ? Math.round(b.vi_count / b.chapter_count * 100) : 0}%;box-shadow:none"></i></div></div></a>`).join('')}</div>
     </section>
     <section style="display:flex;flex-direction:column;gap:20px">
       <h2 class="sec">Mới cập nhật</h2>
-      <div class="upd">${updated.map(b => `<a href="${b.latest_vi ? `#/read/${b.id}/${b.latest_vi.id}` : `#/book/${b.id}`}"><div class="th">${coverHTML(b)}</div>
+      <div class="upd">${updated.map(b => `<a href="${b.latest_vi ? readHref(b, b.latest_vi.id) : bookHref(b)}"><div class="th">${coverHTML(b)}</div>
         <div class="tt"><b>${esc(b.title)}</b><span>${b.latest_vi ? `Mới dịch: ${esc(b.latest_vi.title || 'Chương ' + b.latest_vi.index)}` : `${b.chapter_count} chương gốc · chưa có bản dịch`}</span></div>
         <time>${ago(b.last_checked_at)}</time></a>`).join('')}</div>
     </section>` : ''}
@@ -273,7 +284,7 @@ async function viewHome() {
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><h2 class="sec">${q ? 'Kết quả tìm kiếm' : 'Tất cả truyện'} <span style="font-family:var(--sans);font-size:15px;color:var(--mut);font-weight:400">${list.length}</span></h2>
         <div class="seg">${[['all','Tất cả'],['ongoing','Đang ra'],['done','Hoàn thành']].map(([k,l]) => `<button data-f="${k}" class="${state.filter===k?'on':''}">${l}</button>`).join('')}</div></div>
       ${genres.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px">${['', ...genres].map(g => `<button data-g="${esc(g)}" class="chip${state.genre===g?' g':''}" style="background:${state.genre===g?'rgba(232,195,114,.12)':'transparent'};font:inherit;font-size:13px;cursor:pointer;min-height:34px">${g ? esc(g) : 'Mọi thể loại'}</button>`).join('')}</div>` : ''}
-      ${list.length ? `<div class="grid">${list.map(b => `<a href="#/book/${b.id}" style="display:flex;flex-direction:column;gap:12px;color:var(--fg)">${coverHTML(b)}
+      ${list.length ? `<div class="grid">${list.map(b => `<a href="${bookHref(b)}" style="display:flex;flex-direction:column;gap:12px;color:var(--fg)">${coverHTML(b)}
         <div><div class="bt" style="font-weight:600;font-size:15px;line-height:1.4">${esc(b.title)}</div><div style="font-size:13px;color:var(--mut);margin-top:3px">${b.genres?.length ? esc(b.genres[0]) + ' · ' : ''}${b.vi_count ? `${b.vi_count}/${b.chapter_count} chương VI` : `${b.chapter_count} chương`}</div></div></a>`).join('')}</div>`
         : `<div class="empty">Không tìm thấy truyện phù hợp.</div>`}
     </section>
@@ -288,7 +299,7 @@ async function viewHome() {
 async function viewBook(id) {
   const all = await books();
   const b = all.find(x => x.id === id);
-  if (!b) { $app.innerHTML = `<div class="wrap empty">Không tìm thấy truyện. <a href="#/">Về thư viện</a></div>`; return; }
+  if (!b) { $app.innerHTML = `<div class="wrap empty">Không tìm thấy truyện. <a href="/">Về thư viện</a></div>`; return; }
   const chs = await chapters(id);
   const prog = progressOf(b, chs);
   const viCount = chs.filter(isVI).length;
@@ -300,7 +311,7 @@ async function viewBook(id) {
   <section class="hero">
     <div class="wm" style="right:20px;bottom:-120px;font-size:420px" aria-hidden="true">${esc(cjk(b.cn || b.title).slice(-2).join('') || '')}</div>
     <div class="wrap" style="position:relative;padding-top:16px;padding-bottom:56px">
-      <a href="#/" style="height:44px;display:inline-flex;align-items:center;font-size:14px;color:var(--mut)">← Thư viện</a>
+      <a href="/" style="height:44px;display:inline-flex;align-items:center;font-size:14px;color:var(--mut)">← Thư viện</a>
       <div class="book-in" style="display:flex;flex-wrap:wrap;gap:48px;align-items:center;margin-top:16px">
         <div class="book-cover" style="flex:none;width:230px">${coverHTML(b, 'lg')}</div>
         <div style="flex:1 1 440px;display:flex;flex-direction:column;gap:16px">
@@ -313,8 +324,8 @@ async function viewBook(id) {
             ${[[chs.length,'chương gốc'],[viCount,'đã dịch VI'],[prog ? '#' + prog.ch.index : '—','đang đọc']].map(([v,l],i) => `<div style="padding:14px 24px;${i<2?'border-right:1px solid var(--line)':''}"><div style="font-family:var(--serif);font-size:24px;color:${i===2?'var(--gold2)':'#fff'}">${v}</div><div style="font-size:12px;color:var(--mut)">${l}</div></div>`).join('')}
           </div>
           <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">
-            ${prog ? `<a class="btn-gold" href="#/read/${id}/${prog.ch.id}">Đọc tiếp #${prog.ch.index} →</a>` : ''}
-            ${first ? `<a class="${prog ? 'btn-ghost' : 'btn-gold'}" href="#/read/${id}/${first.id}">Đọc từ đầu</a>` : ''}
+            ${prog ? `<a class="btn-gold" href="${readHref(b, prog.ch.id)}">Đọc tiếp #${prog.ch.index} →</a>` : ''}
+            ${first ? `<a class="${prog ? 'btn-ghost' : 'btn-gold'}" href="${readHref(b, first.id)}">Đọc từ đầu</a>` : ''}
             <a class="btn-ghost" href="${esc(b.url)}" target="_blank" rel="noopener">Nguồn gốc ↗</a>
           </div></div></div></div></section>
   <main class="wrap" style="padding-top:8px;padding-bottom:64px">
@@ -331,11 +342,11 @@ async function viewBook(id) {
       ${chs.length ? `<div class="toc">${slice.map(c => {
         const cur = prog && prog.ch.id === c.id;
         const tag = cur ? '<span class="tag t-cur">Đang đọc</span>' : isVI(c) ? '' : c.raw_status === 'saved' ? '<span class="tag t-raw">Chưa dịch</span>' : '<span class="tag t-no">Chưa tải</span>';
-        return `<a class="row" href="#/read/${id}/${c.id}"><span class="n" style="${cur?'color:var(--gold2)':''}">#${c.index}</span><span class="t">${esc(chName(c))}</span>${tag}</a>`; }).join('')}</div>`
+        return `<a class="row" href="${readHref(b, c.id)}"><span class="n" style="${cur?'color:var(--gold2)':''}">#${c.index}</span><span class="t">${esc(chName(c))}</span>${tag}</a>`; }).join('')}</div>`
       : `<div class="empty">Chưa có chương nào.</div>`}`;
     body.querySelectorAll('[data-r]').forEach(r => r.onclick = () => { state.range = +r.dataset.r; viewBook(id); });
     const j = document.getElementById('jump');
-    j.onkeydown = e => { if (e.key === 'Enter') { const c = chs.find(x => x.index === +j.value); if (c) location.hash = `#/read/${id}/${c.id}`; else j.value = ''; } };
+    j.onkeydown = e => { if (e.key === 'Enter') { const c = chs.find(x => x.index === +j.value); if (c) go(readHref(b, c.id)); else j.value = ''; } };
   } else {
     GLOSS ??= await api('/api/glossary').catch(() => ({ terms: [] }));
     body.innerHTML = GLOSS.terms.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px">${GLOSS.terms.map(t => `
@@ -359,7 +370,7 @@ async function viewRead(bid, cid) {
   const b = all.find(x => x.id === bid);
   const chs = await chapters(bid);
   const i = chs.findIndex(c => c.id === cid);
-  if (!b || i < 0) { $app.innerHTML = `<div class="wrap empty">Không tìm thấy chương. <a href="#/">Về thư viện</a></div>`; return; }
+  if (!b || i < 0) { $app.innerHTML = `<div class="wrap empty">Không tìm thấy chương. <a href="/">Về thư viện</a></div>`; return; }
   const c = chs[i], prev = chs[i - 1], next = chs[i + 1];
   store.set('last:' + bid, cid); store.set('lastBook', bid);
   $app.innerHTML = `<div class="reader"><div class="loading">Đang tải chương…</div></div>`;
@@ -372,7 +383,7 @@ async function viewRead(bid, cid) {
   const rows = main.map((p, k) => `<div class="para"><p>${esc(p)}</p>${dual ? `<p class="cn">${esc(cn[k + (cn.length > main.length ? 1 : 0)] ?? '')}</p>` : ''}</div>`).join('');
   $app.innerHTML = `<div class="reader">
     <div class="rhead"><div class="in">
-      <a href="#/book/${bid}" style="height:44px;display:flex;align-items:center;color:var(--mut);overflow:hidden;white-space:nowrap;text-overflow:ellipsis">← ${esc(b.title)}</a>
+      <a href="${bookHref(b)}" style="height:44px;display:flex;align-items:center;color:var(--mut);overflow:hidden;white-space:nowrap;text-overflow:ellipsis">← ${esc(b.title)}</a>
       <div style="flex:1"></div>
       ${vi && raw ? `<button id="dual" class="pill ${dual ? 'on' : ''}" aria-pressed="${dual}">Song ngữ CN ⇄ VI</button>` : ''}
     </div><div class="prog"><i id="prog"></i></div></div>
@@ -389,10 +400,10 @@ async function viewRead(bid, cid) {
       <div class="r"><button id="fs-">A−</button><button id="fs+" style="font-size:18px">A+</button></div>
     </div>
     <nav class="dock" aria-label="Điều hướng chương">
-      <a href="${prev ? `#/read/${bid}/${prev.id}` : '#'}" class="${prev ? '' : 'dis'}" aria-label="Chương trước" style="font-size:20px">‹</a>
-      <a href="#/book/${bid}"><span class="lbl" style="margin-right:8px">Mục lục</span><span style="color:var(--gold)">${Math.round((i + 1) / chs.length * 100)}%</span></a>
+      <a ${prev ? `href="${readHref(b, prev.id)}"` : 'aria-disabled="true"'} class="${prev ? '' : 'dis'}" aria-label="Chương trước" style="font-size:20px">‹</a>
+      <a href="${bookHref(b)}"><span class="lbl" style="margin-right:8px">Mục lục</span><span style="color:var(--gold)">${Math.round((i + 1) / chs.length * 100)}%</span></a>
       <button id="aa" aria-label="Cỡ chữ">Aa</button>
-      <a href="${next ? `#/read/${bid}/${next.id}` : '#'}" class="next ${next ? '' : 'dis'}">Chương sau&nbsp;›</a>
+      <a ${next ? `href="${readHref(b, next.id)}"` : 'aria-disabled="true"'} class="next ${next ? '' : 'dis'}">Chương sau&nbsp;›</a>
     </nav></div>`;
   window.scrollTo(0, 0);
   const d = document.getElementById('dual');
@@ -403,13 +414,13 @@ async function viewRead(bid, cid) {
   setFs(store.get('fs', 20));
   document.getElementById('fs-').onclick = () => setFs(store.get('fs', 20) - 1);
   document.getElementById('fs+').onclick = () => setFs(store.get('fs', 20) + 1);
-  readerNav = { prev: prev && `#/read/${bid}/${prev.id}`, next: next && `#/read/${bid}/${next.id}` };
+  readerNav = { prev: prev && readHref(b, prev.id), next: next && readHref(b, next.id) };
 }
 let readerNav = null;
 addEventListener('keydown', e => {
   if (!readerNav || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
-  if (e.key === 'ArrowLeft' && readerNav.prev) location.hash = readerNav.prev;
-  if (e.key === 'ArrowRight' && readerNav.next) location.hash = readerNav.next;
+  if (e.key === 'ArrowLeft' && readerNav.prev) go(readerNav.prev);
+  if (e.key === 'ArrowRight' && readerNav.next) go(readerNav.next);
 });
 addEventListener('scroll', () => {
   const p = document.getElementById('prog'); if (!p) return;
@@ -420,27 +431,49 @@ addEventListener('scroll', () => {
 /* ---------- THỐNG KÊ LƯỢT XEM ---------- */
 let lastTracked = '';
 function track() {
-  const p = '/' + location.hash.replace(/^#\/?/, '');
+  const p = location.pathname;
   if (p === lastTracked) return; lastTracked = p;
   try { fetch('/api/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
     body: JSON.stringify({ path: p, ref: document.referrer }) }); } catch (e) {}
 }
 
 /* ---------- ROUTER ---------- */
+const ssrEl = $app.querySelector('.ssr');
+const SSR = ssrEl ? ssrEl.outerHTML : '';  // giữ lại để dùng khi không gọi được API (vd. Googlebot bị chặn /api/)
+let firstRoute = true;
+function go(url) { history.pushState(null, '', url); route(); window.scrollTo(0, 0); }
 async function route() {
   readerNav = null;
-  const [, a, b, c] = location.hash.split('/');
+  const isFirst = firstRoute; firstRoute = false;
   try {
+    // Link cũ dạng #/book/<id>, #/read/<id>/<chương> → chuyển sang URL mới.
+    const old = location.hash.match(/^#\/(book|read)\/([0-9a-f]{32})(?:\/([0-9a-f]{32}))?/);
+    if (old) {
+      const ob = (await books()).find(x => x.id === old[2]) || { id: old[2] };
+      history.replaceState(null, '', old[1] === 'read' && old[3] ? readHref(ob, old[3]) : bookHref(ob));
+    } else if (location.hash.startsWith('#/')) history.replaceState(null, '', '/');
+    const m = location.pathname.match(/^\/truyen\/(?:[^/]*-)?([0-9a-f]{32})(?:\/([0-9a-f]{32}))?\/?$/);
+    const a = m ? (m[2] ? 'read' : 'book') : '', b = m && m[1], c = m && m[2];
     if (a === 'book' && b) await viewBook(b);
     else if (a === 'read' && b && c) await viewRead(b, c);
     else await viewHome();
-    document.title = a === 'read' || a === 'book' ? (document.querySelector('h1')?.textContent || 'Văn Mạch') + ' | Văn Mạch' : 'Văn Mạch - Đọc truyện dịch Hán–Việt online';
+    if (!isFirst || old) document.title = a === 'read' || a === 'book' ? (document.querySelector('h1')?.textContent || 'Văn Mạch') + ' | Văn Mạch' : 'Văn Mạch - Đọc truyện dịch Hán–Việt online';
+    const can = document.querySelector('link[rel=canonical]');
+    if (can) can.href = new URL(can.href).origin + (a ? location.pathname : '/');
     track();
   } catch (err) {
-    $app.innerHTML = `<div class="wrap empty">Lỗi tải dữ liệu: ${esc(err.message)}. <a href="#/">Thử lại</a></div>`;
+    if (isFirst && SSR) { $app.innerHTML = SSR; return; }
+    $app.innerHTML = `<div class="wrap empty">Lỗi tải dữ liệu: ${esc(err.message)}. <a href="/">Thử lại</a></div>`;
   }
 }
-addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
+// popstate cũng bắn khi # đổi, nên link cũ dán vào tab đang mở vẫn chạy.
+addEventListener('popstate', () => { route(); window.scrollTo(0, 0); });
+document.addEventListener('click', e => {
+  if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const l = e.target.closest('a[href]');
+  if (!l || l.target || l.origin !== location.origin || !(l.pathname === '/' || l.pathname.startsWith('/truyen/'))) return;
+  e.preventDefault(); go(l.pathname);
+});
 route();
 </script>
 </body>

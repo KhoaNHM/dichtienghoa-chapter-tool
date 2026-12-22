@@ -69,6 +69,7 @@ td{padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.05);vertical-alig
 tr:last-child td{border-bottom:0}
 tbody tr:hover{background:rgba(232,195,114,.04)}
 .num{font-variant-numeric:tabular-nums;color:var(--mut);white-space:nowrap}
+div.num:not(.ellip){white-space:normal;overflow-wrap:anywhere}
 .ttl{font-weight:600;color:#fff}
 .ellip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 10px;border-radius:10px;white-space:nowrap}
@@ -173,20 +174,22 @@ async function api(url, body, method) {
 }
 let tT; function toast(m, err) { const t = $('#toast'); t.textContent = m; t.className = 'toast show' + (err ? ' err' : ''); clearTimeout(tT); tT = setTimeout(() => t.className = 'toast', 3500); }
 const LS = { get: (k, d) => { try { const v = localStorage.getItem('adm:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => localStorage.setItem('adm:' + k, JSON.stringify(v)) };
-const MODELS = { fpt: [''], claude: [''], codex: [''] };  // model FPT lấy từ ô Cấu hình API
+const MODELS = { local: [''], fpt: [''], claude: [''], codex: [''] };  // model FPT lấy từ ô Cấu hình API
 const PAL = [['#5a3a10','#140a03'],['#1f3a6a','#070d1c'],['#5a1f2e','#14060a'],['#1f4a3e','#06130f'],['#3d2a66','#0d0818'],['#4a4a52','#101014']];
 const hash = s => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 const thumb = b => b.cover ? `<div class="thumb"><img src="${esc(b.cover)}" alt="" loading="lazy"></div>`
   : `<div class="thumb" style="background:linear-gradient(160deg,${PAL[hash(b.id)%6][0]},${PAL[hash(b.id)%6][1]})">${esc((String(b.title).match(/[一-鿿]/) || [String(b.title).trim()[0] || '?'])[0])}</div>`;
-function ago(iso) { const t = Date.parse(iso || ''); if (!t) return '—'; const m = Math.round((Date.now() - t) / 60000);
+// API trả giờ UTC không kèm múi giờ: thêm Z, nếu không trình duyệt hiểu là giờ máy.
+function ago(iso) { const t = Date.parse(iso && !/(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso + 'Z' : iso || ''); if (!t) return '—'; const m = Math.round((Date.now() - t) / 60000);
   return m < 1 ? 'vừa xong' : m < 60 ? m + ' phút trước' : m < 1440 ? Math.round(m / 60) + ' giờ trước' : Math.round(m / 1440) + ' ngày trước'; }
 const JOB_KIND = { scan: 'Crawl', edit: 'Dịch AI' };
-const JOB_ST = { queued: ['Chờ', 'p-info'], running: ['Đang chạy', 'p-gold'], done: ['Xong', 'p-ok'], completed: ['Xong', 'p-ok'], failed: ['Lỗi', 'p-err'], interrupted: ['Gián đoạn', 'p-warn'], waiting_claude: ['Chờ Claude', 'p-info'], partial: ['Xong một phần', 'p-warn'] };
+const JOB_ST = { queued: ['Chờ', 'p-info'], running: ['Đang chạy', 'p-gold'], done: ['Xong', 'p-ok'], completed: ['Xong', 'p-ok'], failed: ['Lỗi', 'p-err'], interrupted: ['Gián đoạn', 'p-warn'], waiting_claude: ['Hàng chờ', 'p-info'], partial: ['Xong một phần', 'p-warn'] };
 const jobPill = s => { const [l, c] = JOB_ST[s] || [s, 'p-mut']; return `<span class="pill ${c}">${esc(l)}</span>`; };
 const RAW = { saved: ['Đã tải', 'p-ok'], pending: ['Chưa tải', 'p-mut'], failed: ['Lỗi tải', 'p-err'] };
 const EDIT = { saved: ['Đã dịch', 'p-ok'], pending: ['Chưa dịch', 'p-mut'], editing: ['Đang dịch', 'p-gold'], failed: ['Lỗi dịch', 'p-err'] };
 const pill = (m, s) => { const [l, c] = m[s] || [s, 'p-mut']; return `<span class="pill ${c}">${esc(l)}</span>`; };
-const isRunning = j => j.status === 'queued' || j.status === 'running' || j.status === 'waiting_claude';
+const isWaiting = j => j.status === 'waiting_claude' && !j.active;  // nằm trong hàng chờ, chưa ai chạy
+const isRunning = j => j.status === 'queued' || j.status === 'running' || (j.status === 'waiting_claude' && j.active);
 const STOP_TXT = { page_limit: 'Chạm giới hạn số trang quét (chưa chắc đã hết danh sách)', no_more_pagination_links: 'Đã quét hết danh sách chương',
   discovery_error: 'Không tìm được danh sách chương', verification_required: 'Cần xác minh (Cloudflare)', fetch_errors: 'Một số chương tải lỗi',
   source_disabled: 'Nguồn này đã tắt, không crawl' };
@@ -257,12 +260,12 @@ async function viewHome() {
   poll();
 }
 
-function jobsHTML(jobs) {
-  if (!jobs.length) return '<div class="empty">Chưa có tác vụ nào.</div>';
+function jobsHTML(jobs, empty = 'Chưa có tác vụ nào.') {
+  if (!jobs.length) return `<div class="empty">${empty}</div>`;
   return jobs.map(j => `<div class="job">
     <div class="row" style="justify-content:space-between"><div class="row" style="min-width:0;flex:1"><span class="pill p-mut">${JOB_KIND[j.kind] || esc(j.kind)}</span>
       <a class="ttl ellip" href="#/book/${j.book_id}" style="color:#fff;min-width:0;flex:1">${esc(j.book_title || j.book_id)}</a></div>
-      ${jobPill(j.status)}</div>
+      ${jobPill(j.active ? 'running' : j.status)}</div>
     ${j.total ? `<div class="row"><div class="bar ${j.status === 'done' || j.status === 'completed' ? 'ok' : ''}" style="flex:1"><i style="width:${j.percent}%"></i></div><span class="num">${j.completed}/${j.total}</span></div>` : ''}
     <div class="cur ellip">${esc(STOP_TXT[j.stop_reason] || j.stop_reason || j.current || '')}</div>
     <div class="row num" style="font-size:12px;justify-content:space-between"><span>${ago(j.updated_at || j.created_at)}</span>
@@ -342,7 +345,7 @@ async function viewBook(id) {
   const list = CH.filter(F[bs.filter]).filter(c => !q || String(c.index) === q || c.title.toLowerCase().includes(q));
   const PS = 100, pages = Math.max(1, Math.ceil(list.length / PS)); bs.page = Math.min(bs.page, pages - 1);
   const slice = list.slice(bs.page * PS, bs.page * PS + PS);
-  const prov = ['fpt','claude'].includes(LS.get('prov')) ? LS.get('prov') : 'fpt', model = '';
+  const prov = MODELS[LS.get('prov')] ? LS.get('prov') : 'local', model = '';
   $app.innerHTML = `
   <a href="#/books" style="color:var(--mut);display:inline-flex;height:36px;align-items:center">← Danh sách truyện</a>
   <div class="ph" style="margin-top:6px"><div class="row" style="gap:16px;flex-wrap:nowrap;min-width:0">${thumb(b).replace('class="thumb"', 'class="thumb" style="width:56px;height:78px;font-size:26px"')}
@@ -356,7 +359,7 @@ async function viewBook(id) {
   </div>
   <div class="card" style="margin-bottom:20px"><h2>Dịch bằng AI</h2>
     <div class="row" style="align-items:flex-end;gap:12px">
-      <label class="lb">Nguồn<select class="in" id="prov"><option value="fpt">API (FPT / DeepSeek)</option><option value="claude">Claude (xếp hàng chờ)</option><option value="codex">Codex (ChatGPT, chạy ngay)</option></select></label>
+      <label class="lb">Nguồn<select class="in" id="prov"><option value="local">AI local (Hy-MT3, miễn phí)</option><option value="fpt">API (FPT / DeepSeek)</option><option value="claude">Claude (xếp hàng chờ)</option><option value="codex">Codex (ChatGPT, chạy ngay)</option></select></label>
       <label class="lb" id="apiBtnWrap">Cấu hình<button class="btn" id="apiCfgBtn" type="button" style="height:42px">⚙ API</button></label>
       <label class="lb" id="revWrap" style="flex-direction:row;align-items:center;gap:8px;height:42px"><input type="checkbox" id="revChk" ${LS.get('rev', true) ? 'checked' : ''}> Claude biên tập sau khi dịch</label>
       <select id="model" hidden></select>
@@ -369,7 +372,7 @@ async function viewBook(id) {
     <div id="cqBar" class="row" style="margin-top:14px;gap:12px;align-items:center" hidden>
       <span>Hàng chờ Claude: <b id="cqN" class="num">0</b> chương</span>
       <label class="lb" style="flex-direction:row;align-items:center;gap:6px">Xử lý<input class="in" id="cqCount" type="number" min="1" max="500" value="${LS.get('cqn', 100)}" style="width:80px">chương</label>
-      <label class="lb" style="flex-direction:row;align-items:center;gap:6px">Bằng<select class="in" id="cqEng"><option value="claude">Claude</option><option value="codex">Codex (ChatGPT)</option></select></label>
+      <label class="lb" style="flex-direction:row;align-items:center;gap:6px">Bằng<select class="in" id="cqEng"><option value="local">AI local</option><option value="claude">Claude</option><option value="codex">Codex (ChatGPT)</option></select></label>
       <button class="btn" id="cqRun" type="button">Gọi Claude xử lý hàng chờ</button>
       <button class="btn" id="cqStop" type="button" hidden>Dừng sau lượt này</button>
       <span id="cqMsg" style="color:var(--mut);font-size:12.5px"></span>
@@ -415,24 +418,24 @@ async function viewBook(id) {
   $('#cfgSave').onclick = async () => {
     try { await api('/api/ai-config', { base_url: $('#cfgUrl').value, model: $('#cfgModel').value, key: $('#cfgKey').value }, 'PUT');
       toast('Đã lưu cấu hình API'); await loadCfg(); } catch (e) { toast(e.message, true); } };
-  const syncProv = () => { $('#apiBtnWrap').hidden = pv.value !== 'fpt'; $('#revWrap').hidden = pv.value !== 'fpt'; if (pv.value !== 'fpt') apiPanel.hidden = true;
+  const syncProv = () => { $('#apiBtnWrap').hidden = pv.value !== 'fpt'; $('#revWrap').hidden = !['local', 'fpt'].includes(pv.value); if (pv.value !== 'fpt') apiPanel.hidden = true;
     $('#runEdit').firstChild.textContent = pv.value === 'claude' ? 'Gửi Claude ' : pv.value === 'codex' ? 'Dịch bằng Codex ' : 'Bắt đầu dịch '; };
   syncProv();
   $('#revChk').onchange = e => LS.set('rev', e.target.checked);
   const cqRefresh = async () => { try { const r = await api('/api/claude-run');
     const bad = r.login_warning || (r.last && r.last.state !== 'ok' && r.pending ? r.last.message : '');  // lỗi cũ chỉ hiện khi còn hàng chờ
     $('#cqBar').hidden = !(r.pending || r.running || bad); $('#cqN').textContent = r.pending;
-    const eng = $('#cqEng').value, ok = eng === 'codex' ? r.codex.available : r.available;
-    $('#cqRun').firstChild.textContent = `Gọi ${eng === 'codex' ? 'Codex' : 'Claude'} xử lý hàng chờ`;
-    $('#cqRun').disabled = r.running || !ok || !r.pending;
+    const NAME = { local: 'AI local', claude: 'Claude', codex: 'Codex' }, eng = $('#cqEng').value, ok = eng === 'local' || (eng === 'codex' ? r.codex.available : r.available);
+    $('#cqRun').firstChild.textContent = eng === 'local' ? `Dịch hàng chờ bằng AI local` : `Gọi ${NAME[eng]} xử lý hàng chờ`;
+    $('#cqRun').disabled = r.running || !ok || !(eng === 'local' ? r.pending_local : r.pending);
     $('#cqMsg').style.color = bad ? 'var(--err)' : 'var(--mut)';
     $('#cqCount').max = r.max_count; $('#cqCount').disabled = r.running; $('#cqStop').hidden = !r.running;
-    $('#cqMsg').textContent = r.running ? `Claude đang xử lý ${r.progress.done}/${r.progress.total} chương (mỗi phiên ${r.chunk} chương; tốn token gói Claude Code)` : (!ok ? `Không tìm thấy lệnh ${eng}` : (eng === 'codex' && r.codex.logged_in === false ? 'Codex chưa đăng nhập: chạy codex login' : bad));
+    $('#cqMsg').textContent = r.running ? `${NAME[r.engine]} đang xử lý ${r.progress.done}/${r.progress.total} chương` + (r.engine === 'local' ? ' (khoảng 1–2 phút mỗi chương)' : ` (mỗi phiên ${r.chunk} chương; tốn token gói ${NAME[r.engine]})`) : (!ok ? `Không tìm thấy lệnh ${eng}` : (eng === 'codex' && r.codex.logged_in === false ? 'Codex chưa đăng nhập: chạy codex login' : bad));
     if (r.running) setTimeout(cqRefresh, 5000); } catch {} };
   $('#cqEng').value = LS.get('cqe', 'claude'); $('#cqEng').onchange = e => { LS.set('cqe', e.target.value); cqRefresh(); };
   $('#cqCount').oninput = e => LS.set('cqn', +e.target.value || 100);
   $('#cqStop').onclick = async () => { try { await api('/api/claude-run/stop', {}); toast('Sẽ dừng sau phiên hiện tại'); } catch (e) { toast(e.message, true); } };
-  $('#cqRun').onclick = async () => { try { const r = await api('/api/claude-run', { count: +$('#cqCount').value || 100, engine: $('#cqEng').value }); toast(`${$('#cqEng').value === 'codex' ? 'Codex' : 'Claude'} bắt đầu xử lý ${r.started} chương (${r.sessions} phiên)`); cqRefresh(); } catch (e) { toast(e.message, true); cqRefresh(); } };
+  $('#cqRun').onclick = async () => { try { const r = await api('/api/claude-run', { count: +$('#cqCount').value || 100, engine: $('#cqEng').value }); toast(`${$('#cqEng').selectedOptions[0].text} bắt đầu xử lý ${r.started} chương`); cqRefresh(); } catch (e) { toast(e.message, true); cqRefresh(); } };
   cqRefresh();
   pv.onchange = () => { LS.set('prov', pv.value); fill(); syncProv(); };
   
@@ -456,8 +459,8 @@ async function viewBook(id) {
     const ids = pick().map(c => c.id); if (!ids.length) return;
     const re = pick().filter(c => c.edit_status === 'saved').length;
     if (re && !confirm(`${re} chương đã có bản dịch sẽ bị dịch lại (ghi đè). Tiếp tục?`)) return;
-    try { await api(`/api/books/${id}/edit`, { chapter_ids: ids, provider: pv.value, model: md.value, target_language: 'Vietnamese', review: pv.value === 'fpt' && $('#revChk').checked });
-      setTimeout(cqRefresh, 1500); toast(pv.value === 'claude' ? `Đã gửi ${ids.length} chương vào hàng chờ Claude — nhắn Claude «dịch hàng chờ»` : pv.value === 'codex' ? `Codex bắt đầu dịch ${ids.length} chương (mỗi phiên ${8} chương)` : `Đã đưa ${ids.length} chương vào hàng dịch`); bs.sel.clear(); poll(); location.hash = '#/jobs'; }
+    try { await api(`/api/books/${id}/edit`, { chapter_ids: ids, provider: pv.value, model: md.value, target_language: 'Vietnamese', review: ['local', 'fpt'].includes(pv.value) && $('#revChk').checked });
+      setTimeout(cqRefresh, 1500); toast(pv.value === 'claude' ? `Đã gửi ${ids.length} chương vào hàng chờ Claude — nhắn Claude «dịch hàng chờ»` : pv.value === 'codex' ? `Codex bắt đầu dịch ${ids.length} chương` : `Đã đưa ${ids.length} chương vào hàng dịch`); bs.sel.clear(); poll(); location.hash = '#/jobs'; }
     catch (e) { toast(e.message, true); }
   };
   if (pendingOpen && pendingOpen.bid === id) { const cid = pendingOpen.cid; pendingOpen = null; openDrawer(id, cid); }
@@ -551,8 +554,8 @@ $$('[data-close]').forEach(x => x.onclick = () => { $('#drawer').classList.remov
 addEventListener('keydown', e => { if (e.key === 'Escape' && dw) { $('#drawer').classList.remove('open'); dw = null; } });
 
 async function viewJobs() {
-  $app.innerHTML = pageHead('Tác vụ', 'Crawl và dịch AI · tự làm mới khi có tác vụ đang chạy') + `<div class="cols"><div class="card"><h2>Đang chạy</h2><div id="jRun"></div></div><div class="card"><h2>Gần đây</h2><div id="jDone"></div></div></div>`;
-  onJobsTick = jobs => { if (!$('#jRun')) return; $('#jRun').innerHTML = jobsHTML(jobs.filter(isRunning)); $('#jDone').innerHTML = jobsHTML(jobs.filter(j => !isRunning(j))); };
+  $app.innerHTML = pageHead('Tác vụ', 'Crawl và dịch AI · tự làm mới khi có tác vụ đang chạy') + `<div class="cols"><div class="card"><h2>Đang chạy</h2><div id="jRun"></div><div id="jWaitBox" hidden><h2 style="margin-top:20px">Hàng chờ</h2><div id="jWait"></div></div></div><div class="card"><h2>Gần đây</h2><div id="jDone"></div></div></div>`;
+  onJobsTick = jobs => { if (!$('#jRun')) return; const wait = jobs.filter(isWaiting); $('#jRun').innerHTML = jobsHTML(jobs.filter(isRunning), 'Không có tác vụ nào đang chạy.'); $('#jWaitBox').hidden = !wait.length; $('#jWait').innerHTML = jobsHTML(wait); $('#jDone').innerHTML = jobsHTML(jobs.filter(j => !isRunning(j) && !isWaiting(j))); };
   poll();
 }
 

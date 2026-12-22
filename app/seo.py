@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
@@ -125,33 +125,78 @@ def sitemap():
 
 
 # ---------- trang render sẵn ----------
-CSS = """:root{--bg:#0b0c10;--fg:#e8e6ef;--mut:#a9a7b8;--gold:#e8c372;--line:rgba(255,255,255,.1)}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:18px/1.8 'Noto Serif',Georgia,serif}
-a{color:var(--gold);text-decoration:none}a:hover{text-decoration:underline}
-header,main,footer{max-width:760px;margin:0 auto;padding:16px 20px}header{display:flex;gap:16px;align-items:center;border-bottom:1px solid var(--line)}
-header b{font-size:22px;color:#f6dca0}nav.crumb{color:var(--mut);font-size:14px}h1{line-height:1.3;font-size:30px;color:#fff;margin:.4em 0}
-.meta{color:var(--mut);font-size:15px}.cover{float:right;width:150px;margin:0 0 12px 18px;border-radius:6px}
-p{margin:0 0 1em}.pager{display:flex;justify-content:space-between;gap:12px;margin:28px 0;font-family:sans-serif;font-size:15px}
-.pager a{padding:10px 16px;border:1px solid var(--line);border-radius:20px}.toc{columns:2 280px;font-size:16px;padding:0;list-style:none}
-.toc li{break-inside:avoid;padding:2px 0}footer{color:var(--mut);font-size:13px;border-top:1px solid var(--line);margin-top:30px}"""
+TEMPLATE = Path(__file__).resolve().parent.parent / "web" / "v2" / "index.html"
 
 
-def page(title: str, desc: str, path: str, body: str, *, image: str = "", jsonld: str = "", og_type: str = "article") -> HTMLResponse:
+def cover_path(book) -> str:
+    """URL ảnh bìa công khai, nằm ngoài /api/ để Google và mạng xã hội tải được. ?v= đổi khi bìa đổi."""
+    p = Path(book.cover_path) if book.cover_path else None
+    if not p or not p.is_file():
+        return ""
+    return f"/bia/{book.id}{p.suffix.lower()}?v={int(p.stat().st_mtime)}"
+
+
+def _fill(doc: str, marker: str, content: str) -> str:
+    start, end = f"<!--{marker}-->", f"<!--/{marker}-->"
+    i, j = doc.index(start), doc.index(end)
+    return doc[:i] + start + content + doc[j:]
+
+
+def page(title: str, desc: str, path: str, body: str, *, image: str = "", jsonld: str = "", og_type: str = "article",
+         index: bool = True) -> HTMLResponse:
+    """Trang đọc (web/v2) kèm thẻ SEO + nội dung render sẵn; JS sẽ thay phần này bằng giao diện đầy đủ."""
     url = SITE_URL + path
     desc = re.sub(r"\s+", " ", desc).strip()[:300]
     img = f'<meta property="og:image" content="{esc(image)}"><meta name="twitter:image" content="{esc(image)}">' if image else ""
     ld = f'<script type="application/ld+json">{jsonld}</script>' if jsonld else ""
-    doc = f"""<!doctype html><html lang="vi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+    robots_meta = "index,follow,max-image-preview:large" if index else "noindex,follow"
+    head = f"""
 <title>{esc(title)}</title><meta name="description" content="{esc(desc)}">
-<link rel="canonical" href="{esc(url)}"><meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="canonical" href="{esc(url)}"><meta name="robots" content="{robots_meta}">
 <meta property="og:site_name" content="{SITE_NAME}"><meta property="og:type" content="{og_type}">
 <meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(desc)}">
 <meta property="og:url" content="{esc(url)}"><meta property="og:locale" content="vi_VN">{img}
-<meta name="twitter:card" content="summary_large_image">{ld}<style>{CSS}</style></head><body>
-<header><a href="/"><b>{SITE_NAME}</b></a><span class="meta">Đọc truyện dịch Hán–Việt</span></header>
-<main>{body}</main><footer>© {SITE_NAME} · <a href="/">Trang chủ</a></footer></body></html>"""
-    return HTMLResponse(doc)
+<meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#0b0c10">{ld}
+"""
+    doc = _fill(TEMPLATE.read_text(encoding="utf-8"), "SEO", head)
+    return HTMLResponse(_fill(doc, "SSR", f'<div class="ssr">{body}</div>'))
+
+
+def home_page() -> HTMLResponse:
+    """Trang chủ: giữ thẻ SEO tĩnh, chèn sẵn danh sách truyện + chương mới nhất có link thật."""
+    items = []
+    with SessionLocal() as db:
+        for b in db.scalars(select(Book).order_by(Book.created_at.desc())):
+            saved = (Chapter.book_id == b.id, Chapter.edit_status == "saved")
+            n = db.scalar(select(func.count()).where(*saved)) or 0
+            if not n:
+                continue
+            bp, title = book_path(b), clean_title(b.title) or "Truyện"
+            newest = db.execute(select(Chapter.id, Chapter.chapter_index, Chapter.title).where(*saved)
+                                .order_by(Chapter.chapter_index.desc()).limit(5)).all()
+            items.append(f'<section><h2><a href="{bp}">{esc(title)}</a></h2><p class="meta">'
+                         + (f"{esc(b.genres)} · " if b.genres else "") + f"{n} chương đã dịch</p><ul>"
+                         + "".join(f'<li><a href="{bp}/{c.id}">{esc(chapter_name(c.chapter_index, c.title))}</a></li>' for c in newest)
+                         + "</ul></section>")
+    body = ('<h1>Văn Mạch - Đọc truyện dịch Hán–Việt</h1><p>Đọc truyện tiên hiệp, huyền huyễn dịch tiếng Việt, '
+            'giữ nguyên văn phong Hán–Việt, cập nhật chương mới liên tục.</p>' + "".join(items))
+    return HTMLResponse(_fill(TEMPLATE.read_text(encoding="utf-8"), "SSR", f'<div class="ssr">{body}</div>'))
+
+
+@router.get("/bia/{name}")
+def cover_image(name: str):
+    m = re.fullmatch(r"([0-9a-f]{32})\.[a-z0-9]{2,5}", name)
+    with SessionLocal() as db:
+        book = db.get(Book, m.group(1)) if m else None
+        if not book or not book.cover_path or not Path(book.cover_path).is_file():
+            raise HTTPException(404, "Chưa có ảnh bìa")
+        return FileResponse(book.cover_path, headers={"Cache-Control": "public, max-age=86400"})
+
+
+def chapter_name(index: int, title: str) -> str:
+    if not title:
+        return f"Chương {index}"
+    return title if title.lower().startswith(("chương", "chuong")) else f"Chương {index}: {title}"
 
 
 def _json(obj: dict) -> str:
@@ -173,12 +218,12 @@ def book_page(book_id: str, request: Request):
             Chapter.book_id == book_id, Chapter.edit_status == "saved").order_by(Chapter.chapter_index)).all()
         title = clean_title(book.title) or "Truyện"
         author = book.author or ""
-        cover = f"{SITE_URL}/api/books/{book.id}/cover" if book.cover_path else ""
+        cover = SITE_URL + cover_path(book) if cover_path(book) else ""
         desc = book_blurb(db, book, len(chs))
         bp = book_path(book)
-        toc = "".join(f'<li><a href="{bp}/{c.id}">Chương {c.chapter_index}: {esc(c.title)}</a></li>' for c in chs)
+        toc = "".join(f'<li><a href="{bp}/{c.id}">{esc(chapter_name(c.chapter_index, c.title))}</a></li>' for c in chs)
         body = (f'<nav class="crumb"><a href="/">Trang chủ</a> › {esc(title)}</nav>'
-                + (f'<img class="cover" src="{esc(cover)}" alt="Bìa truyện {esc(title)}">' if cover else "")
+                + (f'<img class="cover-img" src="{esc(cover)}" alt="Bìa truyện {esc(title)}">' if cover else "")
                 + f'<h1>{esc(title)}</h1><div class="meta">'
                 + (f'Tác giả: {esc(author)} · ' if author else "")
                 + (f'Thể loại: {esc(book.genres)} · ' if book.genres else "")
@@ -199,24 +244,26 @@ def chapter_page(book_id: str, chapter_id: str, request: Request):
     with SessionLocal() as db:
         ch = db.get(Chapter, chapter_id)
         book = db.get(Book, book_id)
-        if not ch or not book or ch.book_id != book_id or not ch.polished_path or not Path(ch.polished_path).is_file():
+        if not ch or not book or ch.book_id != book_id:
             raise HTTPException(404, "Không tìm thấy chương")
         bp = book_path(book)
         if ref != bp.rsplit("/", 1)[1]:
             return RedirectResponse(f"{bp}/{chapter_id}", status_code=301)
-        text = Path(ch.polished_path).read_text(encoding="utf-8", errors="replace")
+        # Chương chưa dịch vẫn mở được (JS hiện bản gốc) nhưng không cho index.
+        translated = bool(ch.polished_path) and Path(ch.polished_path).is_file()
+        text = Path(ch.polished_path).read_text(encoding="utf-8", errors="replace") if translated else "Chương này chưa có bản dịch."
         nbr = {}
         for key, cmp, order in (("prev", Chapter.chapter_index < ch.chapter_index, Chapter.chapter_index.desc()),
                                 ("next", Chapter.chapter_index > ch.chapter_index, Chapter.chapter_index.asc())):
             nbr[key] = db.scalar(select(Chapter.id).where(Chapter.book_id == book_id, Chapter.edit_status == "saved",
                                                            cmp).order_by(order).limit(1))
         btitle = clean_title(book.title) or "Truyện"
-        cover = f"{SITE_URL}/api/books/{book.id}/cover" if book.cover_path else ""
+        cover = SITE_URL + cover_path(book) if cover_path(book) else ""
         paras = [p.strip() for p in text.splitlines() if p.strip()]
         # Dòng đầu thường lặp tiêu đề chương → bỏ để không trùng với <h1>.
         if paras and paras[0].lower().lstrip("# ").startswith(("chương", "chuong")) and len(paras[0]) < 160:
             paras = paras[1:]
-        ctitle = f"Chương {ch.chapter_index}: {ch.title}" if ch.title and not ch.title.lower().startswith(("chương", "chuong")) else (ch.title or f"Chương {ch.chapter_index}")
+        ctitle = chapter_name(ch.chapter_index, ch.title)
         desc = " ".join(paras[:3])[:200] or f"Đọc {ctitle} - {btitle}"
         pager = '<div class="pager">' + (f'<a href="{bp}/{nbr["prev"]}" rel="prev">← Chương trước</a>' if nbr["prev"] else "<span></span>") \
             + f'<a href="{bp}">Mục lục</a>' \
@@ -227,7 +274,7 @@ def chapter_page(book_id: str, chapter_id: str, request: Request):
                     "isPartOf": {"@type": "Book", "name": btitle, "url": f"{SITE_URL}{bp}"},
                     "position": ch.chapter_index, "url": f"{SITE_URL}{bp}/{chapter_id}"})
         return page(f"{ctitle} - {btitle} | {SITE_NAME}", desc, f"{bp}/{chapter_id}", body,
-                    image=cover, jsonld=ld)
+                    image=cover, jsonld=ld, index=translated)
 
 
 # ---------- thống kê lượt truy cập ----------

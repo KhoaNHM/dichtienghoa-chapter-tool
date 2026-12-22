@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(C:/Users/nghoa/AppData/Local/Programs/Python/Python312/python.exe *)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(ollama list*)",
+      "Read(./truyen_CN_ThonThienYeuDe/**)",
+      "Edit(./truyen_VI_ThonThienYeuDe/**)",
+      "Edit(./glossary.json)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Bash(rm *novel_editor.sqlite3*)",
+      "Bash(git push --force*)"
+    ]
+  }
+}
