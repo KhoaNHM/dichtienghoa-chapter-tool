@@ -185,7 +185,7 @@ function ago(iso) { const t = Date.parse(iso && !/(Z|[+-]\d\d:\d\d)$/.test(iso) 
 const JOB_KIND = { scan: 'Crawl', edit: 'Dịch AI' };
 const JOB_ST = { queued: ['Chờ', 'p-info'], running: ['Đang chạy', 'p-gold'], done: ['Xong', 'p-ok'], completed: ['Xong', 'p-ok'], failed: ['Lỗi', 'p-err'], interrupted: ['Gián đoạn', 'p-warn'], waiting_claude: ['Hàng chờ', 'p-info'], partial: ['Xong một phần', 'p-warn'] };
 const jobPill = s => { const [l, c] = JOB_ST[s] || [s, 'p-mut']; return `<span class="pill ${c}">${esc(l)}</span>`; };
-const RAW = { saved: ['Đã tải', 'p-ok'], pending: ['Chưa tải', 'p-mut'], failed: ['Lỗi tải', 'p-err'] };
+const RAW = { saved: ['Đã tải', 'p-ok'], pending: ['Chưa tải', 'p-mut'], failed: ['Lỗi tải', 'p-err'], flagged: ['Nội dung lỗi', 'p-warn'] };
 const EDIT = { saved: ['Đã dịch', 'p-ok'], pending: ['Chưa dịch', 'p-mut'], editing: ['Đang dịch', 'p-gold'], failed: ['Lỗi dịch', 'p-err'] };
 const pill = (m, s) => { const [l, c] = m[s] || [s, 'p-mut']; return `<span class="pill ${c}">${esc(l)}</span>`; };
 const isWaiting = j => j.status === 'waiting_claude' && !j.active;  // nằm trong hàng chờ, chưa ai chạy
@@ -337,10 +337,11 @@ async function viewBook(id) {
   if (!b) { $app.innerHTML = '<div class="empty">Không tìm thấy truyện. <a href="#/books">Về danh sách</a></div>'; return; }
   CH = await api(`/api/books/${id}/chapters`);
   const cnt = { all: CH.length, untr: CH.filter(c => c.raw_status === 'saved' && c.edit_status !== 'saved').length,
-    vi: CH.filter(c => c.edit_status === 'saved').length, fail: CH.filter(c => c.edit_status === 'failed' || c.raw_status === 'failed').length,
+    vi: CH.filter(c => c.edit_status === 'saved').length,
+    fail: CH.filter(c => c.edit_status === 'failed' || c.raw_status === 'failed' || c.raw_status === 'flagged').length,
     noraw: CH.filter(c => c.raw_status !== 'saved').length };
   const F = { all: () => true, untr: c => c.raw_status === 'saved' && c.edit_status !== 'saved', vi: c => c.edit_status === 'saved',
-    fail: c => c.edit_status === 'failed' || c.raw_status === 'failed', noraw: c => c.raw_status !== 'saved' };
+    fail: c => c.edit_status === 'failed' || c.raw_status === 'failed' || c.raw_status === 'flagged', noraw: c => c.raw_status !== 'saved' };
   const q = bs.q.trim().toLowerCase();
   const list = CH.filter(F[bs.filter]).filter(c => !q || String(c.index) === q || c.title.toLowerCase().includes(q));
   const PS = 100, pages = Math.max(1, Math.ceil(list.length / PS)); bs.page = Math.min(bs.page, pages - 1);
@@ -396,7 +397,7 @@ async function viewBook(id) {
       <td><input type="checkbox" data-sel="${c.id}" ${bs.sel.has(c.id) ? 'checked' : ''} ${c.raw_status === 'saved' ? '' : 'disabled'} aria-label="Chọn chương ${c.index}"></td>
       <td class="num">${c.index}</td><td style="max-width:420px"><div class="ellip">${esc(c.title)}</div></td>
       <td>${pill(RAW, c.raw_status)}</td><td>${pill(EDIT, c.edit_status)}</td>
-      <td style="text-align:right">${c.raw_status === 'saved' || c.edit_status === 'saved' ? `<button class="btn sm" data-view="${c.id}">Xem CN ⇄ VI</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Không có chương phù hợp.</td></tr>'}</tbody>
+      <td style="text-align:right">${c.raw_status === 'saved' || c.raw_status === 'flagged' || c.edit_status === 'saved' ? `<button class="btn sm" data-view="${c.id}">Xem CN ⇄ VI</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Không có chương phù hợp.</td></tr>'}</tbody>
   </table></div>`;
   bindBookActions(viewBook);
   $$('[data-f]').forEach(x => x.onclick = () => { bs.filter = x.dataset.f; bs.page = 0; viewBook(id); });

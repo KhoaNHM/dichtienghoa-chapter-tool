@@ -24,6 +24,31 @@ NEXT_HINT = re.compile(r"^(?:next|next chapter|older|›|»|→|sau|tiếp|trang
 PAGINATION_HINT = re.compile(r"(?:page|paged|p|pagina|trang|页|第\d+页)", re.I)
 SKIP_EXT = re.compile(r"\.(?:jpg|jpeg|png|gif|webp|svg|css|js|pdf|zip|mp3|mp4)(?:$|\?)", re.I)
 
+# Dấu hiệu nội dung hỏng: chương bị cắt giữa chừng (bản gõ tay dở dang), đoạn khoá VIP,
+# hoặc quảng cáo chèn giữa chương (thường gặp trên các site mirror/番茄). Xem CLAUDE.md
+# mục "Quy trình bắt buộc" — mấy dấu hiệu này trước giờ phải tự soát bằng mắt khi dịch.
+BAD_CONTENT_HINT = re.compile(
+    r"手打中|内容不完整|內容不完整|本章节?内容有缺失|本章未完|章节缺失|"
+    r"本章为vip|本章節為vip|vip章节|vip章節|开通vip|開通vip|订阅后|訂閱後|加入书架试读|"
+    r"退出阅读模式|退出閱讀模式|番茄小说|番茄小說|加更|催更|禮物|礼物",
+    re.I,
+)
+MIN_CHAPTER_CHARS = 300  # ngắn hơn mức này rất có thể là chương bị cắt, không phải văn phong tác giả
+
+
+def assess_raw_quality(text: str) -> str | None:
+    """Trả lý do nếu nội dung thô có dấu hiệu lỗi (cắt ngang/VIP/quảng cáo); None nếu ổn.
+
+    Không raise để không chặn job: gọi nơi lưu chương, đánh dấu raw_status="flagged"
+    thay vì "saved" để chương này tự động bị loại khỏi hàng chờ dịch.
+    """
+    hit = BAD_CONTENT_HINT.search(text)
+    if hit:
+        return f"nghi lỗi nội dung (gặp cụm \"{hit.group(0)}\")"
+    if len(text) < MIN_CHAPTER_CHARS:
+        return f"nội dung quá ngắn ({len(text)} ký tự), có thể bị cắt giữa chừng"
+    return None
+
 
 @dataclass
 class Link:

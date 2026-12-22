@@ -23,8 +23,8 @@ from pydantic import BaseModel, HttpUrl
 from sqlalchemy import func, or_, select, text, update
 
 from .browser import VerificationTimeout, session as browser_session
-from .crawler import (canonical, discover, download_image, extract_book_meta, extract_cover, fetch_chapter,
-                      fetch_page, validate_public_url)
+from .crawler import (assess_raw_quality, canonical, discover, download_image, extract_book_meta, extract_cover,
+                      fetch_chapter, fetch_page, validate_public_url)
 from .db import DATA, Base, SessionLocal, engine
 from .editing import apply_glossary, polish, read_api_config, translate_title, write_api_config
 from .llm_monitor import router as llm_router
@@ -284,13 +284,25 @@ async def run_scan(job_id: str, book_id: str, ongoing: bool = True) -> None:
                 filename = f"{link.chapter_index or i + 1:06d}-{chapter_id[:8]}.txt"
                 path = output_dir / filename
                 path.write_text(f"{title_value}\n\n{text}\n", encoding="utf-8")
+                # Soát nội dung trước khi cho vào hàng dịch: chương cắt ngang/VIP/quảng cáo
+                # được lưu lại để xem (raw_status="flagged") nhưng không "saved" nên hàng chờ
+                # dịch (/api/books/{id}/edit lọc raw_status=="saved") sẽ tự bỏ qua nó.
+                quality_issue = assess_raw_quality(text)
+                raw_status = "flagged" if quality_issue else "saved"
                 with SessionLocal() as db:
                     db.add(Chapter(id=chapter_id, book_id=book_id, source_url=link.url,
                                    canonical_url=link.url, title=title_value, chapter_index=link.chapter_index or i + 1,
-                                   raw_path=str(path), raw_status="saved", content_hash=hashlib.sha256(text.encode()).hexdigest()))
+                                   raw_path=str(path), raw_status=raw_status, content_hash=hashlib.sha256(text.encode()).hexdigest()))
                     # Atomic increment so parallel workers don't clobber each other's progress.
                     db.execute(update(Job).where(Job.id == job_id).values(completed=Job.completed + 1, current=title_value[:500]))
                     db.commit()
+                if quality_issue:
+                    async with errors_lock:
+                        errors.append({"url": link.url, "title": title_value,
+                                       "error": f"Chương {link.chapter_index or i + 1}: {quality_issue} — đã tải nhưng chưa đưa vào hàng dịch, kiểm tra lại."})
+                        with SessionLocal() as db:
+                            db.execute(update(Job).where(Job.id == job_id).values(errors_json=json.dumps(errors, ensure_ascii=False)))
+                            db.commit()
             except VerificationTimeout as exc:
                 logger.warning("Verification not completed for book %s at %s", book_id, link.url)
                 stop_event.set()
