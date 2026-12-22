@@ -548,8 +548,33 @@ def admin_page():
 
 @app.get("/api/sources")
 def list_sources():
-    from .sources import SUPPORTED_SOURCES
-    return SUPPORTED_SOURCES
+    from .sources import load_sources
+    return load_sources()
+
+
+class SourceRequest(BaseModel):
+    name: str
+    url: str
+    language: str = "zh"
+
+
+@app.post("/api/sources")
+def add_source_endpoint(req: SourceRequest):
+    from .sources import add_source
+    name, url = req.name.strip(), req.url.strip()
+    if not name:
+        raise HTTPException(400, "Thiếu tên nguồn")
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "Link phải bắt đầu bằng http(s)://")
+    if req.language not in ("vi", "zh"):
+        raise HTTPException(400, "Ngôn ngữ phải là 'vi' hoặc 'zh'")
+    return add_source(name, url, req.language)
+
+
+@app.delete("/api/sources/{name}")
+def delete_source_endpoint(name: str):
+    from .sources import remove_source
+    return remove_source(name)
 
 
 def _queue_view(job: Job, queue: list[dict]) -> dict:

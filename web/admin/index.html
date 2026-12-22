@@ -237,8 +237,11 @@ async function viewHome() {
           </div>
           <div class="num" style="font-size:12px">Nếu link đã có trong thư viện, hệ thống sẽ quét lại để lấy chương mới.</div>
           ${[['vi', 'Nguồn tiếng Việt'], ['zh', 'Nguồn tiếng Trung']].map(([k, l]) => { const s = sources.filter(x => x.language === k);
-            return s.length ? `<div><div class="num" style="font-size:12px;margin-bottom:6px">${l} · mở trang, chọn truyện rồi dán link vào ô trên</div>
-            <div class="row" style="flex-wrap:wrap;gap:8px">${s.map(x => `<a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}${x.note ? ` (${esc(x.note)})` : ''} ↗</a>`).join('')}</div></div>` : ''; }).join('')}
+            return `<div><div class="num" style="font-size:12px;margin-bottom:6px">${l} · mở trang, chọn truyện rồi dán link vào ô trên</div>
+            <div class="row" style="flex-wrap:wrap;gap:6px">${s.map(x => `<span class="row" style="gap:2px;flex-wrap:nowrap">
+              <a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}${x.note ? ` (${esc(x.note)})` : ''} ↗</a>
+              <button class="ibtn" type="button" data-rmsrc="${esc(x.name)}" title="Xoá nguồn" aria-label="Xoá nguồn ${esc(x.name)}">×</button></span>`).join('')}
+              <button class="btn sm" type="button" data-addsrc="${k}">+ Thêm nguồn</button></div></div>`; }).join('')}
         </div>
       </form>
       ${dups.length ? `<div class="card"><h2><span class="pill p-warn">${dups.length}</span> Truyện bị trùng</h2>
@@ -255,6 +258,17 @@ async function viewHome() {
       toast('Đã thêm vào hàng chờ crawl'); $('#addUrl').value = ''; poll(); location.hash = '#/book/' + r.book_id; }
     catch (err) { toast(err.message, true); }
   };
+  $$('[data-addsrc]').forEach(b => b.onclick = async () => {
+    const name = prompt('Tên nguồn (ví dụ: 笔趣阁):'); if (!name) return;
+    const url = prompt('Link trang chủ nguồn (https://…):'); if (!url) return;
+    try { await api('/api/sources', { name: name.trim(), url: url.trim(), language: b.dataset.addsrc }); toast('Đã thêm nguồn'); viewHome(); }
+    catch (err) { toast(err.message, true); }
+  });
+  $$('[data-rmsrc]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Xoá nguồn "${b.dataset.rmsrc}" khỏi danh sách?`)) return;
+    try { await api('/api/sources/' + encodeURIComponent(b.dataset.rmsrc), undefined, 'DELETE'); toast('Đã xoá nguồn'); viewHome(); }
+    catch (err) { toast(err.message, true); }
+  });
   bindDelete(viewHome);
   onJobsTick = jobs => { const el = $('#homeJobs'); if (el) el.innerHTML = jobsHTML(jobs.slice(0, 6)); };
   poll();

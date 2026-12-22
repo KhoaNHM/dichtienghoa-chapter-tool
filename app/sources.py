@@ -475,8 +475,11 @@ class MetruyenchuAdapter:
         return _vn_chapter_body(html, "#vungdoc .truyen")
 
 
-# Sources shown in the admin "add novel" form; each one has a tested adapter above.
-SUPPORTED_SOURCES = [
+# Sources shown in the admin "add novel" form. Generic adapters (Changjin/Xstime/Xszj/Twkan
+# above, GenericSourceAdapter otherwise) already handle any domain, so this list is pure UI
+# convenience — editable at runtime via /api/sources, persisted to data/sources.json, with
+# this tuple only as the seed for a first run / a file that failed to parse.
+_DEFAULT_SOURCES = [
     {"name": "Mê Truyện Chữ", "url": "https://metruyenchu.com.vn/", "language": "vi"},
     {"name": "Wetruyen", "url": "https://wetruyen.com/", "language": "vi"},
     {"name": "Truyện Hoàn", "url": "https://truyenhoan.com/", "language": "vi"},
@@ -485,6 +488,39 @@ SUPPORTED_SOURCES = [
     {"name": "小说之家 (Xszj)", "url": "https://xszj.org/", "language": "zh"},
     {"name": "台灣小說網 (Twkan)", "url": "https://twkan.com/", "language": "zh"},
 ]
+
+
+def _sources_path():
+    from .db import DATA
+    return DATA / "sources.json"
+
+
+def load_sources() -> list[dict]:
+    path = _sources_path()
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            pass
+    return [dict(s) for s in _DEFAULT_SOURCES]
+
+
+def save_sources(sources: list[dict]) -> None:
+    _sources_path().write_text(json.dumps(sources, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def add_source(name: str, url: str, language: str) -> list[dict]:
+    sources = load_sources()
+    sources = [s for s in sources if s["name"] != name]  # cùng tên = sửa lại, không bị trùng
+    sources.append({"name": name, "url": url, "language": language})
+    save_sources(sources)
+    return sources
+
+
+def remove_source(name: str) -> list[dict]:
+    sources = [s for s in load_sources() if s["name"] != name]
+    save_sources(sources)
+    return sources
 
 ADAPTERS: list[SourceAdapter] = [ChangjinAdapter(), XstimeAdapter(), XszjAdapter(), TwkanAdapter(), WetruyenAdapter(),
                                  MetruyenchuAdapter(), GenericSourceAdapter()]
