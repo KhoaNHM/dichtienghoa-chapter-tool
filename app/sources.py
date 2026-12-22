@@ -522,6 +522,17 @@ def remove_source(name: str) -> list[dict]:
     save_sources(sources)
     return sources
 
+
+def update_source(old_name: str, name: str, url: str, language: str) -> list[dict]:
+    """Sửa một nguồn, kể cả đổi tên: thay đúng vị trí cũ, không chỉ xoá rồi thêm cuối danh sách."""
+    sources = load_sources()
+    for i, s in enumerate(sources):
+        if s["name"] == old_name:
+            sources[i] = {"name": name, "url": url, "language": language}
+            save_sources(sources)
+            return sources
+    raise KeyError(old_name)
+
 ADAPTERS: list[SourceAdapter] = [ChangjinAdapter(), XstimeAdapter(), XszjAdapter(), TwkanAdapter(), WetruyenAdapter(),
                                  MetruyenchuAdapter(), GenericSourceAdapter()]
 

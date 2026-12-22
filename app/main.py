@@ -558,9 +558,7 @@ class SourceRequest(BaseModel):
     language: str = "zh"
 
 
-@app.post("/api/sources")
-def add_source_endpoint(req: SourceRequest):
-    from .sources import add_source
+def _clean_source(req: SourceRequest) -> tuple[str, str, str]:
     name, url = req.name.strip(), req.url.strip()
     if not name:
         raise HTTPException(400, "Thiếu tên nguồn")
@@ -568,7 +566,24 @@ def add_source_endpoint(req: SourceRequest):
         raise HTTPException(400, "Link phải bắt đầu bằng http(s)://")
     if req.language not in ("vi", "zh"):
         raise HTTPException(400, "Ngôn ngữ phải là 'vi' hoặc 'zh'")
-    return add_source(name, url, req.language)
+    return name, url, req.language
+
+
+@app.post("/api/sources")
+def add_source_endpoint(req: SourceRequest):
+    from .sources import add_source
+    name, url, language = _clean_source(req)
+    return add_source(name, url, language)
+
+
+@app.put("/api/sources/{name}")
+def update_source_endpoint(name: str, req: SourceRequest):
+    from .sources import update_source
+    new_name, url, language = _clean_source(req)
+    try:
+        return update_source(name, new_name, url, language)
+    except KeyError:
+        raise HTTPException(404, "Không tìm thấy nguồn")
 
 
 @app.delete("/api/sources/{name}")

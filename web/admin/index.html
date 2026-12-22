@@ -136,6 +136,7 @@ div.num:not(.ellip){white-space:normal;overflow-wrap:anywhere}
     <nav class="nav" id="nav">
       <a href="#/" data-k="home"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span class="t">Tổng quan</span></a>
       <a href="#/books" data-k="books"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span class="t">Truyện</span></a>
+      <a href="#/sources" data-k="sources"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></svg><span class="t">Nguồn</span></a>
       <a href="#/jobs" data-k="jobs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg><span class="t">Tác vụ</span><span class="badge" id="jobBadge" hidden></span></a>
       <a href="#/llm" data-k="llm"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span class="t">Model AI</span></a>
       <a href="#/traffic" data-k="traffic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg><span class="t">Truy cập</span></a>
@@ -237,11 +238,9 @@ async function viewHome() {
           </div>
           <div class="num" style="font-size:12px">Nếu link đã có trong thư viện, hệ thống sẽ quét lại để lấy chương mới.</div>
           ${[['vi', 'Nguồn tiếng Việt'], ['zh', 'Nguồn tiếng Trung']].map(([k, l]) => { const s = sources.filter(x => x.language === k);
-            return `<div><div class="num" style="font-size:12px;margin-bottom:6px">${l} · mở trang, chọn truyện rồi dán link vào ô trên</div>
-            <div class="row" style="flex-wrap:wrap;gap:6px">${s.map(x => `<span class="row" style="gap:2px;flex-wrap:nowrap">
-              <a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}${x.note ? ` (${esc(x.note)})` : ''} ↗</a>
-              <button class="ibtn" type="button" data-rmsrc="${esc(x.name)}" title="Xoá nguồn" aria-label="Xoá nguồn ${esc(x.name)}">×</button></span>`).join('')}
-              <button class="btn sm" type="button" data-addsrc="${k}">+ Thêm nguồn</button></div></div>`; }).join('')}
+            return s.length ? `<div><div class="num" style="font-size:12px;margin-bottom:6px">${l} · mở trang, chọn truyện rồi dán link vào ô trên</div>
+            <div class="row" style="flex-wrap:wrap;gap:8px">${s.map(x => `<a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}${x.note ? ` (${esc(x.note)})` : ''} ↗</a>`).join('')}</div></div>` : ''; }).join('')}
+          <a href="#/sources" style="font-size:12.5px;color:var(--mut)">Quản lý danh sách nguồn (thêm/sửa/xoá) →</a>
         </div>
       </form>
       ${dups.length ? `<div class="card"><h2><span class="pill p-warn">${dups.length}</span> Truyện bị trùng</h2>
@@ -258,17 +257,6 @@ async function viewHome() {
       toast('Đã thêm vào hàng chờ crawl'); $('#addUrl').value = ''; poll(); location.hash = '#/book/' + r.book_id; }
     catch (err) { toast(err.message, true); }
   };
-  $$('[data-addsrc]').forEach(b => b.onclick = async () => {
-    const name = prompt('Tên nguồn (ví dụ: 笔趣阁):'); if (!name) return;
-    const url = prompt('Link trang chủ nguồn (https://…):'); if (!url) return;
-    try { await api('/api/sources', { name: name.trim(), url: url.trim(), language: b.dataset.addsrc }); toast('Đã thêm nguồn'); viewHome(); }
-    catch (err) { toast(err.message, true); }
-  });
-  $$('[data-rmsrc]').forEach(b => b.onclick = async () => {
-    if (!confirm(`Xoá nguồn "${b.dataset.rmsrc}" khỏi danh sách?`)) return;
-    try { await api('/api/sources/' + encodeURIComponent(b.dataset.rmsrc), undefined, 'DELETE'); toast('Đã xoá nguồn'); viewHome(); }
-    catch (err) { toast(err.message, true); }
-  });
   bindDelete(viewHome);
   onJobsTick = jobs => { const el = $('#homeJobs'); if (el) el.innerHTML = jobsHTML(jobs.slice(0, 6)); };
   poll();
@@ -292,6 +280,48 @@ function bindDelete(after) {
     const bk = BOOKS.find(x => x.id === b.dataset.del);
     if (!confirm(`Xoá "${bk?.title}" (${bk?.chapter_count} chương) khỏi DB?\nFile trên đĩa vẫn giữ nguyên.`)) return;
     try { await api('/api/books/' + b.dataset.del, undefined, 'DELETE'); toast('Đã xoá'); after(); } catch (e) { toast(e.message, true); }
+  });
+}
+
+/* -------- sources (nguồn truyện) -------- */
+const SRC_LANG = { vi: 'Tiếng Việt', zh: 'Tiếng Trung' };
+
+async function viewSources() {
+  const sources = await api('/api/sources').catch(() => []);
+  $app.innerHTML = pageHead('Nguồn truyện', 'Danh sách nguồn gợi ý khi thêm truyện mới — thêm, sửa, xoá tại đây',
+    `<button class="btn gold" id="srcAdd" type="button">+ Thêm nguồn</button>`) + `
+  <div class="card">
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Tên</th><th>Link</th><th style="width:120px">Ngôn ngữ</th><th style="text-align:right;width:160px">Thao tác</th></tr></thead>
+      <tbody>${sources.map(s => `<tr>
+        <td>${esc(s.name)}</td>
+        <td><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" class="ellip" style="max-width:360px;display:inline-block;vertical-align:bottom">${esc(s.url)}</a></td>
+        <td>${esc(SRC_LANG[s.language] || s.language)}</td>
+        <td style="text-align:right"><button class="btn sm" data-editsrc="${esc(s.name)}">Sửa</button> <button class="btn sm danger" data-delsrc="${esc(s.name)}">Xoá</button></td>
+      </tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có nguồn nào.</td></tr>'}</tbody>
+    </table></div>
+  </div>`;
+  const promptSource = (existing) => {
+    const name = prompt('Tên nguồn:', existing?.name || ''); if (!name) return null;
+    const url = prompt('Link trang chủ nguồn (https://…):', existing?.url || ''); if (!url) return null;
+    let lang = (prompt('Ngôn ngữ — gõ "vi" (tiếng Việt) hoặc "zh" (tiếng Trung):', existing?.language || 'zh') || '').trim().toLowerCase();
+    if (lang !== 'vi' && lang !== 'zh') lang = existing?.language || 'zh';
+    return { name: name.trim(), url: url.trim(), language: lang };
+  };
+  $('#srcAdd').onclick = async () => {
+    const v = promptSource(null); if (!v) return;
+    try { await api('/api/sources', v); toast('Đã thêm nguồn'); viewSources(); } catch (e) { toast(e.message, true); }
+  };
+  $$('[data-editsrc]').forEach(b => b.onclick = async () => {
+    const existing = sources.find(s => s.name === b.dataset.editsrc);
+    const v = promptSource(existing); if (!v) return;
+    try { await api('/api/sources/' + encodeURIComponent(existing.name), v, 'PUT'); toast('Đã lưu nguồn'); viewSources(); }
+    catch (e) { toast(e.message, true); }
+  });
+  $$('[data-delsrc]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Xoá nguồn "${b.dataset.delsrc}" khỏi danh sách?`)) return;
+    try { await api('/api/sources/' + encodeURIComponent(b.dataset.delsrc), undefined, 'DELETE'); toast('Đã xoá nguồn'); viewSources(); }
+    catch (e) { toast(e.message, true); }
   });
 }
 
@@ -713,6 +743,7 @@ async function route() {
   $$('#nav a').forEach(x => x.classList.toggle('on', x.dataset.k === k));
   try {
     if (a === 'books') await viewBooks();
+    else if (a === 'sources') await viewSources();
     else if (a === 'book' && b) await viewBook(b);
     else if (a === 'jobs') await viewJobs();
     else if (a === 'traffic') await viewTraffic();
