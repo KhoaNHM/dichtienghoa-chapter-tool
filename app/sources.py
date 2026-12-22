@@ -487,6 +487,10 @@ _DEFAULT_SOURCES = [
     {"name": "小说时光 (Xstime)", "url": "https://m.xstime.com/", "language": "zh"},
     {"name": "小说之家 (Xszj)", "url": "https://xszj.org/", "language": "zh"},
     {"name": "台灣小說網 (Twkan)", "url": "https://twkan.com/", "language": "zh"},
+    # Từng là nguồn chính (copy thẳng bản dịch có sẵn), đã chủ động bỏ — xem commit 028bb7c.
+    # Giữ lại đây ở trạng thái "blocked" để việc chặn crawl/theo dõi là cấu hình (sửa được ở
+    # tab Nguồn), không còn là chuỗi "dichtienghoa" hardcode rải rác trong main.py.
+    {"name": "dichtienghoa.net", "url": "https://dichtienghoa.net/", "language": "vi", "blocked": True},
 ]
 
 
@@ -509,10 +513,10 @@ def save_sources(sources: list[dict]) -> None:
     _sources_path().write_text(json.dumps(sources, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def add_source(name: str, url: str, language: str) -> list[dict]:
+def add_source(name: str, url: str, language: str, blocked: bool = False) -> list[dict]:
     sources = load_sources()
     sources = [s for s in sources if s["name"] != name]  # cùng tên = sửa lại, không bị trùng
-    sources.append({"name": name, "url": url, "language": language})
+    sources.append({"name": name, "url": url, "language": language, "blocked": blocked})
     save_sources(sources)
     return sources
 
@@ -523,15 +527,30 @@ def remove_source(name: str) -> list[dict]:
     return sources
 
 
-def update_source(old_name: str, name: str, url: str, language: str) -> list[dict]:
+def update_source(old_name: str, name: str, url: str, language: str, blocked: bool = False) -> list[dict]:
     """Sửa một nguồn, kể cả đổi tên: thay đúng vị trí cũ, không chỉ xoá rồi thêm cuối danh sách."""
     sources = load_sources()
     for i, s in enumerate(sources):
         if s["name"] == old_name:
-            sources[i] = {"name": name, "url": url, "language": language}
+            sources[i] = {"name": name, "url": url, "language": language, "blocked": blocked}
             save_sources(sources)
             return sources
     raise KeyError(old_name)
+
+
+def is_domain_blocked(domain: str) -> bool:
+    """True nếu domain khớp một nguồn đang đánh dấu blocked trong Nguồn truyện (tab Nguồn)."""
+    domain = (domain or "").lower()
+    if not domain:
+        return False
+    for s in load_sources():
+        if not s.get("blocked"):
+            continue
+        host = urlparse(s["url"]).netloc.lower()
+        host = host[4:] if host.startswith("www.") else host
+        if host and host in domain:
+            return True
+    return False
 
 ADAPTERS: list[SourceAdapter] = [ChangjinAdapter(), XstimeAdapter(), XszjAdapter(), TwkanAdapter(), WetruyenAdapter(),
                                  MetruyenchuAdapter(), GenericSourceAdapter()]

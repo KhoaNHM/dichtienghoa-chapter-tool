@@ -29,6 +29,7 @@ from .db import DATA, Base, SessionLocal, engine
 from .editing import apply_glossary, polish, read_api_config, translate_title, write_api_config
 from .llm_monitor import router as llm_router
 from .models import Book, Chapter, Job, Watch, utcnow
+from .sources import is_domain_blocked
 from . import agent_run, auth, seo
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -213,10 +214,10 @@ async def run_scan(job_id: str, book_id: str, ongoing: bool = True) -> None:
         book = db.get(Book, book_id)
         if not job or not book:
             return
-        if "dichtienghoa" in (book.domain or ""):
+        if is_domain_blocked(book.domain):
             job.status = "failed"
             job.stop_reason = "source_disabled"
-            job.current = "Nguồn dichtienghoa đã tắt, không crawl."
+            job.current = f"Nguồn {book.domain} đã bị khoá (xem tab Nguồn), không crawl."
             db.commit()
             return
         job.status = "running"
@@ -556,9 +557,10 @@ class SourceRequest(BaseModel):
     name: str
     url: str
     language: str = "zh"
+    blocked: bool = False
 
 
-def _clean_source(req: SourceRequest) -> tuple[str, str, str]:
+def _clean_source(req: SourceRequest) -> tuple[str, str, str, bool]:
     name, url = req.name.strip(), req.url.strip()
     if not name:
         raise HTTPException(400, "Thiếu tên nguồn")
@@ -566,22 +568,22 @@ def _clean_source(req: SourceRequest) -> tuple[str, str, str]:
         raise HTTPException(400, "Link phải bắt đầu bằng http(s)://")
     if req.language not in ("vi", "zh"):
         raise HTTPException(400, "Ngôn ngữ phải là 'vi' hoặc 'zh'")
-    return name, url, req.language
+    return name, url, req.language, req.blocked
 
 
 @app.post("/api/sources")
 def add_source_endpoint(req: SourceRequest):
     from .sources import add_source
-    name, url, language = _clean_source(req)
-    return add_source(name, url, language)
+    name, url, language, blocked = _clean_source(req)
+    return add_source(name, url, language, blocked)
 
 
 @app.put("/api/sources/{name}")
 def update_source_endpoint(name: str, req: SourceRequest):
     from .sources import update_source
-    new_name, url, language = _clean_source(req)
+    new_name, url, language, blocked = _clean_source(req)
     try:
-        return update_source(name, new_name, url, language)
+        return update_source(name, new_name, url, language, blocked)
     except KeyError:
         raise HTTPException(404, "Không tìm thấy nguồn")
 
@@ -1251,8 +1253,8 @@ def set_watch(book_id: str, req: WatchRequest):
         book = db.get(Book, book_id)
         if not book:
             raise HTTPException(404, "Không tìm thấy truyện")
-        if req.enabled and "dichtienghoa" in (book.domain or ""):
-            raise HTTPException(400, "Nguồn dichtienghoa đã tắt (không crawl nữa).")
+        if req.enabled and is_domain_blocked(book.domain):
+            raise HTTPException(400, f"Nguồn {book.domain} đã bị khoá (xem tab Nguồn), không crawl.")
         watch = db.get(Watch, book_id)
         if watch is None:  # sách đăng bằng script có thể chưa có dòng Watch
             watch = Watch(book_id=book_id, enabled=req.enabled)
@@ -1269,8 +1271,8 @@ async def check_now(book_id: str):
         book = db.get(Book, book_id)
         if not book:
             raise HTTPException(404, "Không tìm thấy truyện")
-        if "dichtienghoa" in (book.domain or ""):
-            raise HTTPException(400, "Nguồn dichtienghoa đã tắt (không crawl nữa).")
+        if is_domain_blocked(book.domain):
+            raise HTTPException(400, f"Nguồn {book.domain} đã bị khoá (xem tab Nguồn), không crawl.")
         job = create_job(db, book_id, "scan")
     add_task(run_scan(job.id, book_id, ongoing=True))
     return {"job_id": job.id}

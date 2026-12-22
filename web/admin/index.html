@@ -237,7 +237,7 @@ async function viewHome() {
             <button class="btn gold" type="submit">Bắt đầu crawl</button>
           </div>
           <div class="num" style="font-size:12px">Nếu link đã có trong thư viện, hệ thống sẽ quét lại để lấy chương mới.</div>
-          ${[['vi', 'Nguồn tiếng Việt'], ['zh', 'Nguồn tiếng Trung']].map(([k, l]) => { const s = sources.filter(x => x.language === k);
+          ${[['vi', 'Nguồn tiếng Việt'], ['zh', 'Nguồn tiếng Trung']].map(([k, l]) => { const s = sources.filter(x => x.language === k && !x.blocked);
             return s.length ? `<div><div class="num" style="font-size:12px;margin-bottom:6px">${l} · mở trang, chọn truyện rồi dán link vào ô trên</div>
             <div class="row" style="flex-wrap:wrap;gap:8px">${s.map(x => `<a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}${x.note ? ` (${esc(x.note)})` : ''} ↗</a>`).join('')}</div></div>` : ''; }).join('')}
           <a href="#/sources" style="font-size:12.5px;color:var(--mut)">Quản lý danh sách nguồn (thêm/sửa/xoá) →</a>
@@ -288,25 +288,28 @@ const SRC_LANG = { vi: 'Tiếng Việt', zh: 'Tiếng Trung' };
 
 async function viewSources() {
   const sources = await api('/api/sources').catch(() => []);
-  $app.innerHTML = pageHead('Nguồn truyện', 'Danh sách nguồn gợi ý khi thêm truyện mới — thêm, sửa, xoá tại đây',
+  $app.innerHTML = pageHead('Nguồn truyện', 'Danh sách nguồn gợi ý khi thêm truyện mới, và chặn nguồn không cho crawl/theo dõi',
     `<button class="btn gold" id="srcAdd" type="button">+ Thêm nguồn</button>`) + `
   <div class="card">
     <div class="tbl-wrap"><table>
-      <thead><tr><th>Tên</th><th>Link</th><th style="width:120px">Ngôn ngữ</th><th style="text-align:right;width:160px">Thao tác</th></tr></thead>
+      <thead><tr><th>Tên</th><th>Link</th><th style="width:110px">Ngôn ngữ</th><th style="width:110px">Crawl</th><th style="text-align:right;width:190px">Thao tác</th></tr></thead>
       <tbody>${sources.map(s => `<tr>
         <td>${esc(s.name)}</td>
-        <td><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" class="ellip" style="max-width:360px;display:inline-block;vertical-align:bottom">${esc(s.url)}</a></td>
+        <td><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" class="ellip" style="max-width:320px;display:inline-block;vertical-align:bottom">${esc(s.url)}</a></td>
         <td>${esc(SRC_LANG[s.language] || s.language)}</td>
-        <td style="text-align:right"><button class="btn sm" data-editsrc="${esc(s.name)}">Sửa</button> <button class="btn sm danger" data-delsrc="${esc(s.name)}">Xoá</button></td>
-      </tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có nguồn nào.</td></tr>'}</tbody>
+        <td>${s.blocked ? '<span class="pill p-err">Đã chặn</span>' : '<span class="pill p-ok">Đang mở</span>'}</td>
+        <td style="text-align:right"><button class="btn sm" data-togglesrc="${esc(s.name)}">${s.blocked ? 'Mở lại' : 'Chặn'}</button>
+          <button class="btn sm" data-editsrc="${esc(s.name)}">Sửa</button> <button class="btn sm danger" data-delsrc="${esc(s.name)}">Xoá</button></td>
+      </tr>`).join('') || '<tr><td colspan="5" class="empty">Chưa có nguồn nào.</td></tr>'}</tbody>
     </table></div>
+    <div class="num" style="font-size:12px;margin-top:10px">"Chặn" = không cho crawl lần đầu lẫn kiểm tra chương mới với bất kỳ truyện nào đang gắn domain đó (so khớp theo tên miền trong link nguồn).</div>
   </div>`;
   const promptSource = (existing) => {
     const name = prompt('Tên nguồn:', existing?.name || ''); if (!name) return null;
     const url = prompt('Link trang chủ nguồn (https://…):', existing?.url || ''); if (!url) return null;
     let lang = (prompt('Ngôn ngữ — gõ "vi" (tiếng Việt) hoặc "zh" (tiếng Trung):', existing?.language || 'zh') || '').trim().toLowerCase();
     if (lang !== 'vi' && lang !== 'zh') lang = existing?.language || 'zh';
-    return { name: name.trim(), url: url.trim(), language: lang };
+    return { name: name.trim(), url: url.trim(), language: lang, blocked: existing?.blocked || false };
   };
   $('#srcAdd').onclick = async () => {
     const v = promptSource(null); if (!v) return;
@@ -316,6 +319,13 @@ async function viewSources() {
     const existing = sources.find(s => s.name === b.dataset.editsrc);
     const v = promptSource(existing); if (!v) return;
     try { await api('/api/sources/' + encodeURIComponent(existing.name), v, 'PUT'); toast('Đã lưu nguồn'); viewSources(); }
+    catch (e) { toast(e.message, true); }
+  });
+  $$('[data-togglesrc]').forEach(b => b.onclick = async () => {
+    const existing = sources.find(s => s.name === b.dataset.togglesrc);
+    try { await api('/api/sources/' + encodeURIComponent(existing.name),
+      { name: existing.name, url: existing.url, language: existing.language, blocked: !existing.blocked }, 'PUT');
+      toast(existing.blocked ? 'Đã mở lại nguồn' : 'Đã chặn nguồn'); viewSources(); }
     catch (e) { toast(e.message, true); }
   });
   $$('[data-delsrc]').forEach(b => b.onclick = async () => {
